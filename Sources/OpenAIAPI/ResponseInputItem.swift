@@ -5,6 +5,9 @@ package enum ResponseInputItem: Sendable, Hashable, Codable {
   case message(role: MessageRole, content: InputContent)
   case functionCall(id: String?, callID: String, name: String, arguments: String)
   case functionCallOutput(callID: String, output: String)
+  /// A reasoning item the model returned, sent back so a tool loop keeps its
+  /// reasoning (`encrypted_content` is what a stateless request needs).
+  case reasoning(id: String, encryptedContent: String?, summary: [String])
 
   package static func developer(_ text: String) -> Self {
     .message(role: .developer, content: .text(text))
@@ -29,8 +32,14 @@ package enum ResponseInputItem: Sendable, Hashable, Codable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case type, role, content, id, name, arguments, output
+    case type, role, content, id, name, arguments, output, summary
     case callID = "call_id"
+    case encryptedContent = "encrypted_content"
+  }
+
+  private struct SummaryText: Codable {
+    var type: String
+    var text: String
   }
 
   package init(from decoder: Decoder) throws {
@@ -53,6 +62,12 @@ package enum ResponseInputItem: Sendable, Hashable, Codable {
       self = .functionCallOutput(
         callID: try c.decode(String.self, forKey: .callID),
         output: try c.decode(String.self, forKey: .output)
+      )
+    case "reasoning":
+      self = .reasoning(
+        id: try c.decode(String.self, forKey: .id),
+        encryptedContent: try c.decodeIfPresent(String.self, forKey: .encryptedContent),
+        summary: (try c.decodeIfPresent([SummaryText].self, forKey: .summary) ?? []).map(\.text)
       )
     default:
       throw DecodingError.dataCorruptedError(
@@ -80,6 +95,15 @@ package enum ResponseInputItem: Sendable, Hashable, Codable {
       try c.encode("function_call_output", forKey: .type)
       try c.encode(callID, forKey: .callID)
       try c.encode(output, forKey: .output)
+    case .reasoning(let id, let encryptedContent, let summary):
+      try c.encode("reasoning", forKey: .type)
+      try c.encode(id, forKey: .id)
+      try c.encodeIfPresent(encryptedContent, forKey: .encryptedContent)
+      // `summary` is required on a reasoning input item, even when empty.
+      try c.encode(
+        summary.map { SummaryText(type: "summary_text", text: $0) },
+        forKey: .summary
+      )
     }
   }
 }

@@ -209,7 +209,7 @@ struct RequestBuilderTests {
       entries: [prompt("Use a tool")],
       tools: [try toolDefinition()]
     )
-    #expect(throws: OpenAIError.self) {
+    #expect(throws: LanguageModelError.self) {
       _ = try RequestBuilder.build(
         from: request,
         model: OpenAIModel(id: "plain", capabilities: .unknown),

@@ -6,6 +6,9 @@ package enum ResponseStreamEvent: Sendable, Hashable {
   case outputTextDelta(String)
   case reasoningDelta(String)
   case outputItemAdded(index: Int, item: ResponseOutputItem)
+  /// `response.output_item.done`: the finished item. A reasoning item's
+  /// `encrypted_content` and summary arrive here.
+  case outputItemDone(index: Int, item: ResponseOutputItem)
   case functionCallArgumentsDelta(itemID: String?, outputIndex: Int, delta: String)
   case functionCallArgumentsDone(itemID: String?, outputIndex: Int, arguments: String)
   case completed(ResponseSummary)
@@ -45,10 +48,69 @@ package struct ResponseOutputItem: Sendable, Hashable, Decodable {
   package var name: String?
   package var arguments: String?
   package var content: [ResponseContent]?
+  /// Reasoning items: the opaque state to send back when `store` is false.
+  package var encryptedContent: String?
+  /// Reasoning items: the summary parts (`summary_text`).
+  package var summary: [ResponseSummaryPart]?
+
+  package init(
+    id: String? = nil,
+    type: String,
+    callID: String? = nil,
+    name: String? = nil,
+    arguments: String? = nil,
+    content: [ResponseContent]? = nil,
+    encryptedContent: String? = nil,
+    summary: [ResponseSummaryPart]? = nil
+  ) {
+    self.id = id
+    self.type = type
+    self.callID = callID
+    self.name = name
+    self.arguments = arguments
+    self.content = content
+    self.encryptedContent = encryptedContent
+    self.summary = summary
+  }
 
   private enum CodingKeys: String, CodingKey {
-    case id, type, name, arguments, content
+    case id, type, name, arguments, content, summary
     case callID = "call_id"
+    case encryptedContent = "encrypted_content"
+  }
+
+  package init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decodeIfPresent(String.self, forKey: .id)
+    type = try c.decode(String.self, forKey: .type)
+    callID = try c.decodeIfPresent(String.self, forKey: .callID)
+    name = try c.decodeIfPresent(String.self, forKey: .name)
+    arguments = try c.decodeIfPresent(String.self, forKey: .arguments)
+    // Content and summary shapes vary by item type; an unexpected shape must
+    // not make the whole event undecodable.
+    content = try? c.decodeIfPresent([ResponseContent].self, forKey: .content)
+    encryptedContent = try? c.decodeIfPresent(String.self, forKey: .encryptedContent)
+    summary = try? c.decodeIfPresent([ResponseSummaryPart].self, forKey: .summary)
+  }
+
+  /// The text of a `message` item's `output_text` parts.
+  package var outputText: String {
+    guard type == "message" else { return "" }
+    return (content ?? [])
+      .filter { $0.type == "output_text" }
+      .compactMap(\.text)
+      .joined()
+  }
+}
+
+/// One part of a reasoning item's summary.
+package struct ResponseSummaryPart: Sendable, Hashable, Decodable {
+  package var type: String?
+  package var text: String?
+
+  package init(type: String? = "summary_text", text: String?) {
+    self.type = type
+    self.text = text
   }
 }
 
@@ -92,6 +154,32 @@ package struct ResponseErrorPayload: Sendable, Hashable, Decodable {
   package var type: String?
   package var code: String?
   package var message: String
+  package var param: String?
+
+  package init(type: String? = nil, code: String? = nil, message: String, param: String? = nil) {
+    self.type = type
+    self.code = code
+    self.message = message
+    self.param = param
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case type, code, message, param
+  }
+
+  package init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    message = try c.decode(String.self, forKey: .message)
+    type = try? c.decodeIfPresent(String.self, forKey: .type)
+    if let text = try? c.decodeIfPresent(String.self, forKey: .code) {
+      code = text
+    } else if let number = try? c.decodeIfPresent(Int.self, forKey: .code) {
+      code = String(number)
+    } else {
+      code = nil
+    }
+    param = try? c.decodeIfPresent(String.self, forKey: .param)
+  }
 }
 
 /// Full non-streaming Responses API object.
@@ -103,11 +191,9 @@ package struct ResponseObject: Sendable, Hashable, Decodable {
   package var usage: ResponseUsage?
   package var error: ResponseErrorPayload?
 
+  /// The text of every `message` item (reasoning text is never included).
   package var outputText: String {
-    output
-      .flatMap { $0.content ?? [] }
-      .compactMap(\.text)
-      .joined()
+    output.map(\.outputText).joined()
   }
 }
 
@@ -137,6 +223,12 @@ extension ResponseStreamEvent: Decodable {
 
     case "response.output_item.added":
       self = .outputItemAdded(
+        index: try c.decodeIfPresent(Int.self, forKey: .outputIndex) ?? 0,
+        item: try c.decode(ResponseOutputItem.self, forKey: .item)
+      )
+
+    case "response.output_item.done":
+      self = .outputItemDone(
         index: try c.decodeIfPresent(Int.self, forKey: .outputIndex) ?? 0,
         item: try c.decode(ResponseOutputItem.self, forKey: .item)
       )
@@ -215,7 +307,10 @@ extension APIError {
       ),
       message: message,
       statusCode: nil,
-      metadata: responseID.map { ["response_id": $0] }
+      metadata: responseID.map { ["response_id": $0] },
+      code: responseError?.code,
+      type: responseError?.type,
+      param: responseError?.param
     )
   }
 
@@ -233,12 +328,16 @@ extension APIError {
     if let incompleteReason, !incompleteReason.isEmpty {
       metadata["incomplete_reason"] = incompleteReason
     }
+    // A response stopped by the content filter is a guardrail outcome, not a
+    // truncated answer.
+    let filtered = incompleteReason == "content_filter"
     self.init(
-      kind: .incomplete,
+      kind: filtered ? .contentFilter : .incomplete,
       message: incompleteReason.map { "OpenAI response incomplete: \($0)" }
         ?? "OpenAI response incomplete.",
       statusCode: nil,
-      metadata: metadata.isEmpty ? nil : metadata
+      metadata: metadata.isEmpty ? nil : metadata,
+      code: filtered ? "content_filter" : nil
     )
   }
 }

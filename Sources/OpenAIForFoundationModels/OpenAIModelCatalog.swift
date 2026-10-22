@@ -2,6 +2,11 @@ import Foundation
 import OpenAIAPI
 
 /// Actor-isolated cache around OpenAI's `/v1/models` endpoint.
+///
+/// Every listed chat model is kept, including ids newer than this package's
+/// family table (they get ``OpenAIModel/Capabilities/permissiveUnknown``);
+/// only non-chat surfaces (embeddings, audio, images, moderation, …) are
+/// left out.
 public actor OpenAIModelCatalog {
   public static let defaultBaseURL = URL(string: "https://api.openai.com/v1")!
   public static let defaultCacheTTL: TimeInterval = 3600
@@ -18,7 +23,8 @@ public actor OpenAIModelCatalog {
     auth: AuthMode,
     baseURL: URL = OpenAIModelCatalog.defaultBaseURL,
     cacheTTL: TimeInterval = OpenAIModelCatalog.defaultCacheTTL,
-    accountScope: OpenAIAccountScope? = nil
+    accountScope: OpenAIAccountScope? = nil,
+    transport: (any OpenAIHTTPTransport)? = nil
   ) throws {
     try EndpointPolicy.validateBaseURL(baseURL, for: auth)
 
@@ -36,8 +42,16 @@ public actor OpenAIModelCatalog {
       headers = EndpointPolicy.sanitizeProxyHeaders(proxyHeaders)
     }
 
-    let sessionConfiguration = URLSessionConfiguration.default
-    sessionConfiguration.timeoutIntervalForRequest = 60
+    let httpTransport: any HTTPTransport
+    if let transport {
+      httpTransport = HostTransportAdapter(base: transport)
+    } else {
+      let sessionConfiguration = URLSessionConfiguration.default
+      sessionConfiguration.timeoutIntervalForRequest = 60
+      httpTransport = URLSessionTransport(
+        session: URLSession(configuration: sessionConfiguration)
+      )
+    }
     self.client = OpenAIClient(
       configuration: .init(
         auth: apiAuth,
@@ -45,9 +59,7 @@ public actor OpenAIModelCatalog {
         organizationID: accountScope?.organizationID,
         projectID: accountScope?.projectID
       ),
-      transport: URLSessionTransport(
-        session: URLSession(configuration: sessionConfiguration)
-      )
+      transport: httpTransport
     )
     self.requestHeaders = headers
     self.cacheTTL = cacheTTL
@@ -141,6 +153,7 @@ public actor OpenAIModelCatalog {
     do {
       return try await resolve(id: id, refreshIfNeeded: refreshIfNeeded)
     } catch is ModelCatalogError {
+      // Id-only: family capabilities, or permissive for an unknown family.
       return OpenAIModel(id: id)
     }
   }

@@ -1,3 +1,4 @@
+import FoundationModels
 import Testing
 
 @testable import OpenAIForFoundationModels
@@ -21,7 +22,8 @@ struct ReasoningPolicyTests {
       strict: true
     )
     #expect(config?.effort == .high)
-    #expect(config?.summary == .auto)
+    // Summaries are opt-in since 0.2.0.
+    #expect(config?.summary == nil)
   }
 
   @Test("Maps Foundation Models reasoning levels")
@@ -37,7 +39,7 @@ struct ReasoningPolicyTests {
 
   @Test("Strict mode rejects reasoning on an unsupported model")
   func rejectsUnsupportedReasoning() {
-    #expect(throws: OpenAIError.self) {
+    #expect(throws: LanguageModelError.self) {
       _ = try ReasoningPolicy.resolve(
         fixed: .effort(.medium),
         frameworkLevel: nil,

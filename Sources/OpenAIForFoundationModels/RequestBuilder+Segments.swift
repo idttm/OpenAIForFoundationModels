@@ -1,5 +1,4 @@
 import CoreGraphics
-import CoreImage
 import Foundation
 import FoundationModels
 import ImageIO
@@ -82,16 +81,89 @@ extension RequestBuilder {
     cgImage: CGImage,
     orientation: CGImagePropertyOrientation
   ) throws -> String {
-    let oriented = CIImage(cgImage: cgImage)
-      .oriented(forExifOrientation: Int32(orientation.rawValue))
-    let context = CIContext()
-    guard
-      let rendered = context.createCGImage(oriented, from: oriented.extent)
-    else {
-      throw OpenAIError.upstream(message: "Could not render the oriented image.")
-    }
+    let rendered = try imageWithOrientationApplied(to: cgImage, orientation: orientation)
     let data = try pngData(from: rendered)
     return "data:image/png;base64,\(data.base64EncodedString())"
+  }
+
+  /// `image` redrawn upright, with its EXIF orientation baked into the
+  /// pixels. Core Graphics only, so it is the same on every platform
+  /// (watchOS has no Core Image).
+  static func imageWithOrientationApplied(
+    to image: CGImage,
+    orientation: CGImagePropertyOrientation
+  ) throws -> CGImage {
+    guard orientation != .up else { return image }
+
+    let sourceWidth = image.width
+    let sourceHeight = image.height
+    let swapsDimensions: Bool
+    switch orientation {
+    case .leftMirrored, .right, .rightMirrored, .left:
+      swapsDimensions = true
+    case .up, .upMirrored, .down, .downMirrored:
+      swapsDimensions = false
+    @unknown default:
+      return image
+    }
+
+    let outputWidth = swapsDimensions ? sourceHeight : sourceWidth
+    let outputHeight = swapsDimensions ? sourceWidth : sourceHeight
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGBitmapInfo(
+      rawValue: CGBitmapInfo.byteOrder32Big.rawValue
+        | CGImageAlphaInfo.premultipliedLast.rawValue
+    )
+    guard
+      let context = CGContext(
+        data: nil,
+        width: outputWidth,
+        height: outputHeight,
+        bitsPerComponent: 8,
+        bytesPerRow: outputWidth * 4,
+        space: colorSpace,
+        bitmapInfo: bitmapInfo.rawValue
+      )
+    else {
+      throw OpenAIError.upstream(message: "Could not create an image orientation context.")
+    }
+
+    // These transforms map the source image's lower-left Core Graphics
+    // coordinate space to the display orientation described by
+    // CGImagePropertyOrientation: the continuous-coordinate form of the EXIF
+    // 1–8 pixel mappings (up, up-mirrored, down, down-mirrored, transpose,
+    // rotate-CW, transverse, rotate-CCW).
+    let width = CGFloat(sourceWidth)
+    let height = CGFloat(sourceHeight)
+    let transform: CGAffineTransform
+    switch orientation {
+    case .upMirrored:
+      transform = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: width, ty: 0)
+    case .down:
+      transform = CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: width, ty: height)
+    case .downMirrored:
+      transform = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: height)
+    case .leftMirrored:
+      transform = CGAffineTransform(a: 0, b: -1, c: -1, d: 0, tx: height, ty: width)
+    case .right:
+      transform = CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: width)
+    case .rightMirrored:
+      transform = CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0)
+    case .left:
+      transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: height, ty: 0)
+    case .up:
+      transform = .identity
+    @unknown default:
+      transform = .identity
+    }
+
+    context.interpolationQuality = .none
+    context.concatenate(transform)
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    guard let oriented = context.makeImage() else {
+      throw OpenAIError.upstream(message: "Could not apply image orientation.")
+    }
+    return oriented
   }
 
   private static func pngData(from image: CGImage) throws -> Data {

@@ -73,29 +73,41 @@ package struct OpenAIClient: Sendable {
             try Self.check(response, body: errorBody)
           }
 
-          var sawEvent = false
-          var completed = false
-          for try await event in SSEParser.events(from: bytes) {
-            try Task.checkCancellation()
-            sawEvent = true
-            continuation.yield(event)
-            if case .completed = event {
-              completed = true
-              break
+          // An error reported inside a 200 stream keeps the request id of
+          // the HTTP response it arrived on.
+          let requestID = (response as? HTTPURLResponse)?
+            .value(forHTTPHeaderField: "x-request-id")
+          do {
+            var sawEvent = false
+            var completed = false
+            for try await event in SSEParser.events(from: bytes) {
+              try Task.checkCancellation()
+              sawEvent = true
+              continuation.yield(event)
+              if case .completed = event {
+                completed = true
+                break
+              }
             }
-          }
 
-          guard sawEvent else {
-            throw APIError(
-              kind: .api,
-              message: "Stream ended without any decodable Responses API events."
-            )
-          }
-          guard completed else {
-            throw APIError(
-              kind: .api,
-              message: "Stream ended before response.completed; the response may be incomplete."
-            )
+            guard sawEvent else {
+              throw APIError(
+                kind: .api,
+                message: "Stream ended without any decodable Responses API events."
+              )
+            }
+            guard completed else {
+              throw APIError(
+                kind: .api,
+                message: "Stream ended before response.completed; the response may be incomplete."
+              )
+            }
+          } catch let failure as APIError {
+            var error = failure
+            if error.requestID == nil, let requestID, !requestID.isEmpty {
+              error.requestID = requestID
+            }
+            throw error
           }
           continuation.finish()
         } catch {
@@ -142,14 +154,20 @@ package struct OpenAIClient: Sendable {
     }
   }
 
-  package static func check(_ response: URLResponse, body: Data) throws {
+  /// Throws the classified error of an HTTP failure, with its request id and
+  /// rate-limit headers.
+  package static func check(_ response: URLResponse, body: Data, now: Date = Date()) throws {
     guard let http = response as? HTTPURLResponse, http.statusCode >= 400 else {
       return
     }
-    throw APIError(statusCode: http.statusCode, body: body)
+    var error = APIError(statusCode: http.statusCode, body: body)
+    error.applyResponseHeaders(http, now: now)
+    throw error
   }
 }
 
-enum Telemetry {
-  static let userAgent = "OpenAIForFoundationModels/0.1.0 (Swift)"
+package enum Telemetry {
+  /// This package's version, as released.
+  package static let version = "0.2.0"
+  static let userAgent = "OpenAIForFoundationModels/\(version) (Swift)"
 }

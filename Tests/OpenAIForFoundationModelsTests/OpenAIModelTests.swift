@@ -11,7 +11,9 @@ struct OpenAIModelTests {
       ("gpt-4o-mini", false, true, true),
       ("o4-mini", true, true, false),
       ("text-embedding-3-large", false, false, false),
-      ("custom-unknown", false, false, false),
+      // 0.2.0: an id outside the documented families is permissive.
+      ("custom-unknown", true, true, false),
+      ("gpt-6-luna", true, true, false),
     ]
   )
   func infersCapabilities(

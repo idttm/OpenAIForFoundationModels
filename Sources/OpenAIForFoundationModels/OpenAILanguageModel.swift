@@ -7,7 +7,7 @@ import OpenAIAPI
 ///
 /// ```swift
 /// let model = OpenAILanguageModel(
-///   name: .default,
+///   name: "gpt-6-luna",
 ///   auth: .apiKey(apiKey),
 ///   reasoning: .effort(.medium)
 /// )
@@ -18,17 +18,55 @@ public struct OpenAILanguageModel: Sendable {
   public let model: OpenAIModel
   public let baseURL: URL
   public let timeout: TimeInterval
+  /// Reasoning sent with every request unless the request's
+  /// ``OpenAIRequestMetadata/reasoningEffort`` names another.
   public let fixedReasoning: OpenAIReasoning?
+  /// Reasoning used when nothing else asks for one; a framework
+  /// `reasoningLevel` hint or a request effort overrides it. Set by
+  /// ``init(catalogModel:auth:reasoning:applySuggestedReasoning:builtInTools:accountScope:strictCapabilities:storeResponses:safetyIdentifier:promptCacheKey:baseURL:timeout:transport:requestOptions:)``.
+  public let defaultReasoning: OpenAIReasoning?
   public let builtInTools: Set<OpenAIBuiltInTool>
   public let accountScope: OpenAIAccountScope?
   public let strictCapabilities: Bool
   public let storeResponses: Bool
   public let safetyIdentifier: String?
   public let promptCacheKey: String?
+  /// Custom HTTP transport (scripted tests, host networking); `nil` uses `URLSession`.
+  public let transport: OpenAITransportHandle?
+  /// Retries, per-step policy, pricing and reasoning summaries.
+  public let requestOptions: OpenAIRequestOptions
   let authMode: AuthMode
 
   public static let defaultBaseURL = URL(string: "https://api.openai.com/v1")!
 
+  /// - Parameters:
+  ///   - name: Model identity. An id outside the documented families gets
+  ///     ``OpenAIModel/Capabilities/permissiveUnknown``; pass an
+  ///     ``OpenAIModel`` with explicit capabilities to restrict it.
+  ///   - auth: `.apiKey` for development; `.proxied` for production relays.
+  ///   - reasoning: Fixed reasoning for every request (wins over framework
+  ///     hints; a request's ``OpenAIRequestMetadata/reasoningEffort`` wins
+  ///     over it).
+  ///   - builtInTools: OpenAI-hosted tools (web search).
+  ///   - accountScope: `OpenAI-Organization` / `OpenAI-Project`.
+  ///   - strictCapabilities: When true, a request that needs a capability the
+  ///     model's capabilities lack (tools, images, structured output, a fixed
+  ///     `reasoning:`) throws `LanguageModelError.unsupportedCapability`
+  ///     instead of silently dropping it. Framework reasoning *hints* are
+  ///     always dropped quietly.
+  ///   - storeResponses: OpenAI's `store`. Default `false`.
+  ///   - safetyIdentifier: `safety_identifier` for every request
+  ///     (``OpenAIRequestMetadata/safetyIdentifier`` wins).
+  ///   - promptCacheKey: `prompt_cache_key` for every request
+  ///     (``OpenAIRequestMetadata/promptCacheKey`` wins). Prefer the metadata
+  ///     key for per-conversation values: this one is part of the executor
+  ///     identity.
+  ///   - baseURL: Override for proxies (use with ``AuthMode/proxied``).
+  ///   - timeout: `URLSession` request timeout, in seconds.
+  ///   - transport: Custom HTTP transport. `nil` (default) uses `URLSession`.
+  ///     Pass a scripted transport to run sessions in tests without a network.
+  ///   - requestOptions: Retries (on by default), a per-step policy, a host
+  ///     price for usage, reasoning summaries.
   public init(
     name: OpenAIModel,
     auth: AuthMode,
@@ -40,19 +78,26 @@ public struct OpenAILanguageModel: Sendable {
     safetyIdentifier: String? = nil,
     promptCacheKey: String? = nil,
     baseURL: URL = OpenAILanguageModel.defaultBaseURL,
-    timeout: TimeInterval = 120
+    timeout: TimeInterval = 120,
+    transport: (any OpenAIHTTPTransport)? = nil,
+    requestOptions: OpenAIRequestOptions = .default
   ) {
-    self.model = name
-    self.authMode = auth
-    self.fixedReasoning = reasoning
-    self.builtInTools = builtInTools
-    self.accountScope = accountScope
-    self.strictCapabilities = strictCapabilities
-    self.storeResponses = storeResponses
-    self.safetyIdentifier = safetyIdentifier
-    self.promptCacheKey = promptCacheKey
-    self.baseURL = baseURL
-    self.timeout = timeout
+    self.init(
+      model: name,
+      auth: auth,
+      fixedReasoning: reasoning,
+      defaultReasoning: nil,
+      builtInTools: builtInTools,
+      accountScope: accountScope,
+      strictCapabilities: strictCapabilities,
+      storeResponses: storeResponses,
+      safetyIdentifier: safetyIdentifier,
+      promptCacheKey: promptCacheKey,
+      baseURL: baseURL,
+      timeout: timeout,
+      transport: transport.map(OpenAITransportHandle.init),
+      requestOptions: requestOptions
+    )
   }
 
   public init(
@@ -66,7 +111,9 @@ public struct OpenAILanguageModel: Sendable {
     safetyIdentifier: String? = nil,
     promptCacheKey: String? = nil,
     baseURL: URL = OpenAILanguageModel.defaultBaseURL,
-    timeout: TimeInterval = 120
+    timeout: TimeInterval = 120,
+    transport: (any OpenAIHTTPTransport)? = nil,
+    requestOptions: OpenAIRequestOptions = .default
   ) {
     self.init(
       name: OpenAIModel(id: name),
@@ -79,10 +126,20 @@ public struct OpenAILanguageModel: Sendable {
       safetyIdentifier: safetyIdentifier,
       promptCacheKey: promptCacheKey,
       baseURL: baseURL,
-      timeout: timeout
+      timeout: timeout,
+      transport: transport,
+      requestOptions: requestOptions
     )
   }
 
+  /// A model from ``OpenAIModelCatalog``.
+  ///
+  /// - Parameters:
+  ///   - reasoning: Fixed reasoning for every request, as in
+  ///     ``init(name:auth:reasoning:builtInTools:accountScope:strictCapabilities:storeResponses:safetyIdentifier:promptCacheKey:baseURL:timeout:transport:requestOptions:)``.
+  ///   - applySuggestedReasoning: Without `reasoning:`, use the model's
+  ///     ``OpenAIModel/suggestedReasoning`` as a *default*: a framework
+  ///     `reasoningLevel` hint or a request effort still overrides it.
   public init(
     catalogModel: OpenAIModel,
     auth: AuthMode,
@@ -95,16 +152,16 @@ public struct OpenAILanguageModel: Sendable {
     safetyIdentifier: String? = nil,
     promptCacheKey: String? = nil,
     baseURL: URL = OpenAILanguageModel.defaultBaseURL,
-    timeout: TimeInterval = 120
+    timeout: TimeInterval = 120,
+    transport: (any OpenAIHTTPTransport)? = nil,
+    requestOptions: OpenAIRequestOptions = .default
   ) {
     self.init(
-      name: catalogModel,
+      model: catalogModel,
       auth: auth,
-      reasoning:
-        reasoning
-        ?? (applySuggestedReasoning
-          ? catalogModel.suggestedReasoning
-          : nil),
+      fixedReasoning: reasoning,
+      defaultReasoning: reasoning == nil && applySuggestedReasoning
+        ? catalogModel.suggestedReasoning : nil,
       builtInTools: builtInTools,
       accountScope: accountScope,
       strictCapabilities: strictCapabilities,
@@ -112,8 +169,42 @@ public struct OpenAILanguageModel: Sendable {
       safetyIdentifier: safetyIdentifier,
       promptCacheKey: promptCacheKey,
       baseURL: baseURL,
-      timeout: timeout
+      timeout: timeout,
+      transport: transport.map(OpenAITransportHandle.init),
+      requestOptions: requestOptions
     )
+  }
+
+  private init(
+    model: OpenAIModel,
+    auth: AuthMode,
+    fixedReasoning: OpenAIReasoning?,
+    defaultReasoning: OpenAIReasoning?,
+    builtInTools: Set<OpenAIBuiltInTool>,
+    accountScope: OpenAIAccountScope?,
+    strictCapabilities: Bool,
+    storeResponses: Bool,
+    safetyIdentifier: String?,
+    promptCacheKey: String?,
+    baseURL: URL,
+    timeout: TimeInterval,
+    transport: OpenAITransportHandle?,
+    requestOptions: OpenAIRequestOptions
+  ) {
+    self.model = model
+    self.authMode = auth
+    self.fixedReasoning = fixedReasoning
+    self.defaultReasoning = defaultReasoning
+    self.builtInTools = builtInTools
+    self.accountScope = accountScope
+    self.strictCapabilities = strictCapabilities
+    self.storeResponses = storeResponses
+    self.safetyIdentifier = safetyIdentifier
+    self.promptCacheKey = promptCacheKey
+    self.baseURL = baseURL
+    self.timeout = timeout
+    self.transport = transport
+    self.requestOptions = requestOptions
   }
 
   public func authenticateIfNeeded() async throws {}
@@ -147,7 +238,10 @@ extension OpenAILanguageModel: LanguageModel {
       storeResponses: storeResponses,
       safetyIdentifier: safetyIdentifier,
       promptCacheKey: promptCacheKey,
-      timeout: timeout
+      timeout: timeout,
+      defaultReasoning: defaultReasoning,
+      transport: transport,
+      requestOptions: requestOptions
     )
   }
 }

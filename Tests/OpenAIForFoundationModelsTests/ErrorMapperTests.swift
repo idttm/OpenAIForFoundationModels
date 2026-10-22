@@ -24,7 +24,12 @@ struct ErrorMapperTests {
     let refusal = ErrorMapper.map(
       APIError(kind: .refusal, message: "Safety refusal", statusCode: nil)
     )
-    #expect(refusal as? OpenAIError == .refusal(message: "Safety refusal"))
+    // Since 0.2.0 the native refusal, with the 0.1.0 value in its metadata.
+    guard let native = refusal as? LanguageModelError, case .refusal = native else {
+      Issue.record("Expected LanguageModelError.refusal, got \(refusal)")
+      return
+    }
+    #expect(native.openAIError == .refusal(message: "Safety refusal"))
 
     let incomplete = ErrorMapper.map(
       APIError(

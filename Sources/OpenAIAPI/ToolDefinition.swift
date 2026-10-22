@@ -27,6 +27,50 @@ package enum ToolChoice: Sendable, Hashable, Codable {
   case auto
   case required
   case function(name: String)
+  /// `{"type":"allowed_tools","mode":…,"tools":[…]}`: only these tools may be
+  /// called, while the request's `tools` list (and its prompt-cache prefix)
+  /// stays the same.
+  case allowedTools(mode: AllowedToolsMode, tools: [AllowedTool])
+
+  /// Whether the model may (`auto`) or must (`required`) call one of the
+  /// allowed tools.
+  package enum AllowedToolsMode: String, Sendable, Hashable, Codable {
+    case auto
+    case required
+  }
+
+  /// One entry of an `allowed_tools` list.
+  package enum AllowedTool: Sendable, Hashable, Codable {
+    case function(name: String)
+    case webSearch
+
+    private enum CodingKeys: String, CodingKey { case type, name }
+
+    package init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      switch try c.decode(String.self, forKey: .type) {
+      case "function":
+        self = .function(name: try c.decode(String.self, forKey: .name))
+      case "web_search":
+        self = .webSearch
+      default:
+        throw DecodingError.dataCorruptedError(
+          forKey: .type, in: c, debugDescription: "Unsupported allowed tool"
+        )
+      }
+    }
+
+    package func encode(to encoder: Encoder) throws {
+      var c = encoder.container(keyedBy: CodingKeys.self)
+      switch self {
+      case .function(let name):
+        try c.encode("function", forKey: .type)
+        try c.encode(name, forKey: .name)
+      case .webSearch:
+        try c.encode("web_search", forKey: .type)
+      }
+    }
+  }
 
   package init(from decoder: Decoder) throws {
     if let s = try? decoder.singleValueContainer().decode(String.self) {
@@ -43,12 +87,19 @@ package enum ToolChoice: Sendable, Hashable, Codable {
     }
     let c = try decoder.container(keyedBy: CodingKeys.self)
     let type = try c.decode(String.self, forKey: .type)
-    guard type == "function" else {
+    switch type {
+    case "function":
+      self = .function(name: try c.decode(String.self, forKey: .name))
+    case "allowed_tools":
+      self = .allowedTools(
+        mode: try c.decode(AllowedToolsMode.self, forKey: .mode),
+        tools: try c.decode([AllowedTool].self, forKey: .tools)
+      )
+    default:
       throw DecodingError.dataCorruptedError(
-        forKey: .type, in: c, debugDescription: "Expected function tool_choice"
+        forKey: .type, in: c, debugDescription: "Expected function or allowed_tools tool_choice"
       )
     }
-    self = .function(name: try c.decode(String.self, forKey: .name))
   }
 
   package func encode(to encoder: Encoder) throws {
@@ -66,8 +117,13 @@ package enum ToolChoice: Sendable, Hashable, Codable {
       var c = encoder.container(keyedBy: CodingKeys.self)
       try c.encode("function", forKey: .type)
       try c.encode(name, forKey: .name)
+    case .allowedTools(let mode, let tools):
+      var c = encoder.container(keyedBy: CodingKeys.self)
+      try c.encode("allowed_tools", forKey: .type)
+      try c.encode(mode, forKey: .mode)
+      try c.encode(tools, forKey: .tools)
     }
   }
 
-  private enum CodingKeys: String, CodingKey { case type, name }
+  private enum CodingKeys: String, CodingKey { case type, name, mode, tools }
 }

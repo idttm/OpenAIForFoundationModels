@@ -3,12 +3,23 @@ import Foundation
 /// OpenAI-specific errors that do not map cleanly onto Foundation Models
 /// `LanguageModelError` cases. Apps should only see this type (or
 /// `LanguageModelError`) — never package-internal `APIError`.
+///
+/// Thrown directly for credentials, quota and billing, endpoint policy, other
+/// HTTP and network failures, empty streams and incomplete responses. Rate
+/// limits, timeouts, context overflow, refusals, content filtering and
+/// capability gates are thrown as `LanguageModelError`, with the matching
+/// value of this type under ``OpenAIErrorMetadata/underlyingError``
+/// (`LanguageModelError.openAIError`).
 public enum OpenAIError: Error, Sendable, Equatable {
-  /// API key missing or rejected.
+  /// API key missing or rejected (HTTP 401).
   case missingOrInvalidCredential
-  /// Project has no remaining quota or billing is required.
+  /// The project has no remaining quota or billing is required
+  /// (`insufficient_quota`, which OpenAI sends with HTTP 429, or HTTP 402).
+  /// Not a rate limit: waiting does not help.
   case insufficientCredits
-  /// Requested capability (reasoning, structured output, tools, vision, …) is not supported.
+  /// Requested capability (reasoning, structured output, tools, vision, …) is
+  /// not supported. Thrown as `LanguageModelError.unsupportedCapability`
+  /// since 0.2.0; this value is in its metadata.
   case unsupportedCapability(String)
   /// Base URL / auth combination is not allowed.
   case invalidEndpoint(String)
@@ -22,9 +33,12 @@ public enum OpenAIError: Error, Sendable, Equatable {
   case permission(message: String)
   /// Generic upstream failure with a message.
   case upstream(message: String)
-  /// The model refused to fulfill the request.
+  /// The model refused to fulfill the request. Thrown as
+  /// `LanguageModelError.refusal` since 0.2.0; this value is in its metadata.
   case refusal(message: String)
-  /// The model stopped before completing the response.
+  /// The model stopped before completing the response (for example
+  /// `max_output_tokens`). A content-filter stop is thrown as
+  /// `LanguageModelError.guardrailViolation` instead.
   case incomplete(reason: String)
 }
 

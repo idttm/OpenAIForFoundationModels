@@ -16,6 +16,8 @@ package struct ResponseRequest: Sendable, Codable {
   package var parallelToolCalls: Bool?
   package var safetyIdentifier: String?
   package var promptCacheKey: String?
+  /// Extra output to return, e.g. `"reasoning.encrypted_content"`.
+  package var include: [String]?
 
   package init(
     model: String,
@@ -31,7 +33,8 @@ package struct ResponseRequest: Sendable, Codable {
     reasoning: ReasoningConfig? = nil,
     parallelToolCalls: Bool? = nil,
     safetyIdentifier: String? = nil,
-    promptCacheKey: String? = nil
+    promptCacheKey: String? = nil,
+    include: [String]? = nil
   ) {
     self.model = model
     self.input = input
@@ -47,10 +50,11 @@ package struct ResponseRequest: Sendable, Codable {
     self.parallelToolCalls = parallelToolCalls
     self.safetyIdentifier = safetyIdentifier
     self.promptCacheKey = promptCacheKey
+    self.include = include
   }
 
   private enum CodingKeys: String, CodingKey {
-    case model, input, stream, store, temperature, tools, text, reasoning
+    case model, input, stream, store, temperature, tools, text, reasoning, include
     case maxOutputTokens = "max_output_tokens"
     case topP = "top_p"
     case toolChoice = "tool_choice"

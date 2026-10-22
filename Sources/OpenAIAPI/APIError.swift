@@ -13,6 +13,10 @@ package struct APIError: Error, Sendable, Hashable, Codable {
     case contextLength = "context_length_exceeded"
     case refusal
     case incomplete
+    /// The response was stopped or rejected by OpenAI's content filter.
+    case contentFilter = "content_filter"
+    /// HTTP 408 / 504, or a timeout reported in the stream.
+    case timeout
     case api = "api_error"
     case server = "server_error"
     case other
@@ -21,18 +25,38 @@ package struct APIError: Error, Sendable, Hashable, Codable {
   package var kind: Kind
   package var message: String
   package var statusCode: Int?
+  /// String details: `response_id`, `incomplete_reason`, and the error
+  /// envelope's own `metadata` object when present.
   package var metadata: [String: String]?
+  /// OpenAI's `error.code` (`"rate_limit_exceeded"`, `"unsupported_value"`, …).
+  package var code: String?
+  /// OpenAI's `error.type` (`"invalid_request_error"`, …).
+  package var type: String?
+  /// OpenAI's `error.param` (`"reasoning.effort"`, …).
+  package var param: String?
+  /// The `x-request-id` response header.
+  package var requestID: String?
+  /// `retry-after-ms` / `retry-after` in seconds, when numeric.
+  package var retryAfterSeconds: Double?
+  /// When the limit resets: from `retry-after(-ms)` or `x-ratelimit-reset-*`.
+  package var resetDate: Date?
 
   package init(
     kind: Kind,
     message: String,
     statusCode: Int? = nil,
-    metadata: [String: String]? = nil
+    metadata: [String: String]? = nil,
+    code: String? = nil,
+    type: String? = nil,
+    param: String? = nil
   ) {
     self.kind = kind
     self.message = message
     self.statusCode = statusCode
     self.metadata = metadata
+    self.code = code
+    self.type = type
+    self.param = param
   }
 
   package init(statusCode: Int, body: Data) {
@@ -40,6 +64,9 @@ package struct APIError: Error, Sendable, Hashable, Codable {
     if let envelope = try? JSONDecoder().decode(OpenAIErrorEnvelope.self, from: body) {
       self.message = envelope.error.message
       self.metadata = envelope.error.metadata?.stringMap
+      self.code = envelope.error.code
+      self.type = envelope.error.type
+      self.param = envelope.error.param
       self.kind = Self.classify(
         statusCode: statusCode,
         message: envelope.error.message,
@@ -57,27 +84,41 @@ package struct APIError: Error, Sendable, Hashable, Codable {
     }
   }
 
+  /// Codes and types that name a billing or quota failure. OpenAI sends
+  /// `insufficient_quota` with HTTP 429, so it must win over the status.
+  private static let quotaCodes: Set<String> = [
+    "insufficient_quota", "billing_hard_limit_reached", "billing_not_active",
+  ]
+
+  /// Classifies by OpenAI's `code`, then the HTTP status, then `type`.
+  /// Message text is only read for the context-window phrases OpenAI uses;
+  /// words such as "api key" or "quota" in a message never decide the kind.
   package static func classify(
     statusCode: Int,
     message: String,
     type: String?,
     code: String?
   ) -> Kind {
-    let lower = message.lowercased()
-    if code == "context_length_exceeded" { return .contextLength }
-    if code == "insufficient_quota" { return .insufficientCredits }
-    if code == "rate_limit_exceeded" { return .rateLimit }
+    if let code, quotaCodes.contains(code) { return .insufficientCredits }
+    if let type, quotaCodes.contains(type) { return .insufficientCredits }
+    switch code {
+    case "context_length_exceeded": return .contextLength
+    case "rate_limit_exceeded": return .rateLimit
+    case "invalid_api_key": return .authentication
+    case "content_filter", "content_policy_violation": return .contentFilter
+    default: break
+    }
     if let code, let exact = Kind(rawValue: code) { return exact }
-    if statusCode == 401 || lower.contains("api key") || lower.contains("unauthorized") {
-      return .authentication
+    switch statusCode {
+    case 401: return .authentication
+    case 402: return .paymentRequired
+    case 403: return .permission
+    case 404: return .notFound
+    case 408, 504: return .timeout
+    case 429: return .rateLimit
+    default: break
     }
-    if statusCode == 403 { return .permission }
-    if statusCode == 404 { return .notFound }
-    if statusCode == 429 { return .rateLimit }
-    if statusCode == 402 || lower.contains("credit") || lower.contains("quota") {
-      return .insufficientCredits
-    }
-    if isContextLengthMessage(lower) {
+    if isContextLengthMessage(message.lowercased()) {
       return .contextLength
     }
     if let type, let exact = Kind(rawValue: type) { return exact }
@@ -100,6 +141,152 @@ package struct APIError: Error, Sendable, Hashable, Codable {
   }
 }
 
+// MARK: - Response headers
+
+extension APIError {
+  /// Reads `x-request-id` and the rate-limit headers of an HTTP error.
+  ///
+  /// - `retry-after-ms` (milliseconds) wins over `retry-after` (seconds or an
+  ///   HTTP date); both set ``retryAfterSeconds`` (when numeric) and
+  ///   ``resetDate``.
+  /// - Otherwise `x-ratelimit-reset-requests` / `x-ratelimit-reset-tokens`
+  ///   (durations such as `"1s"`, `"6m0s"`, `"20ms"`) set ``resetDate``: the
+  ///   limit whose `x-ratelimit-remaining-*` is `0`, else the later of the two.
+  package mutating func applyResponseHeaders(_ response: HTTPURLResponse, now: Date = Date()) {
+    if requestID == nil, let id = Self.header("x-request-id", in: response) {
+      requestID = id
+    }
+    if let raw = Self.header("retry-after-ms", in: response),
+      let milliseconds = Double(raw), milliseconds.isFinite, milliseconds >= 0
+    {
+      retryAfterSeconds = milliseconds / 1000
+      resetDate = now.addingTimeInterval(milliseconds / 1000)
+      return
+    }
+    if let raw = Self.header("retry-after", in: response) {
+      if let seconds = Double(raw), seconds.isFinite, seconds >= 0 {
+        retryAfterSeconds = seconds
+        resetDate = now.addingTimeInterval(seconds)
+        return
+      }
+      if let date = Self.httpDate(raw) {
+        resetDate = date
+        return
+      }
+    }
+
+    var exhausted: [TimeInterval] = []
+    var all: [TimeInterval] = []
+    for limit in ["requests", "tokens"] {
+      guard let raw = Self.header("x-ratelimit-reset-\(limit)", in: response),
+        let seconds = Self.duration(raw)
+      else { continue }
+      all.append(seconds)
+      if Self.header("x-ratelimit-remaining-\(limit)", in: response) == "0" {
+        exhausted.append(seconds)
+      }
+    }
+    if let wait = (exhausted.isEmpty ? all : exhausted).max() {
+      resetDate = now.addingTimeInterval(wait)
+    }
+  }
+
+  /// A Go-style duration (`"1s"`, `"6m0s"`, `"1h2m3.5s"`, `"20ms"`) or plain
+  /// seconds, in seconds.
+  package static func duration(_ raw: String) -> TimeInterval? {
+    let text = raw.trimmingCharacters(in: .whitespaces).lowercased()
+    guard !text.isEmpty else { return nil }
+    if let plain = Double(text), plain.isFinite, plain >= 0 { return plain }
+
+    var total: TimeInterval = 0
+    var number = ""
+    var sawUnit = false
+    var index = text.startIndex
+    while index < text.endIndex {
+      let character = text[index]
+      if character.isASCII, character.isNumber || character == "." {
+        number.append(character)
+        index = text.index(after: index)
+        continue
+      }
+      guard let value = Double(number) else { return nil }
+      let rest = text[index...]
+      let unit: (length: Int, seconds: Double)
+      if rest.hasPrefix("ms") {
+        unit = (2, 0.001)
+      } else if rest.hasPrefix("h") {
+        unit = (1, 3600)
+      } else if rest.hasPrefix("m") {
+        unit = (1, 60)
+      } else if rest.hasPrefix("s") {
+        unit = (1, 1)
+      } else {
+        return nil
+      }
+      total += value * unit.seconds
+      index = text.index(index, offsetBy: unit.length)
+      number = ""
+      sawUnit = true
+    }
+    guard number.isEmpty, sawUnit, total.isFinite else { return nil }
+    return total
+  }
+
+  /// `(contextSize, tokenCount)` read from OpenAI's context-window message
+  /// ("maximum context length is 128000 tokens … resulted in 130000
+  /// tokens"); each is `0` when the message does not say it.
+  package var contextNumbers: (contextSize: Int, tokenCount: Int)? {
+    let size = Self.firstInteger(
+      in: message,
+      patterns: [
+        #"maximum context length is (\d+)"#,
+        #"context window of (\d+)"#,
+        #"context length of (\d+)"#,
+      ]
+    )
+    let tokens = Self.firstInteger(
+      in: message,
+      patterns: [
+        #"resulted in (\d+) tokens"#,
+        #"requested (\d+) tokens"#,
+        #"(\d+) tokens in the messages"#,
+        #"input of (\d+) tokens"#,
+      ]
+    )
+    guard size != nil || tokens != nil else { return nil }
+    return (size ?? 0, tokens ?? 0)
+  }
+
+  private static func firstInteger(in text: String, patterns: [String]) -> Int? {
+    let range = NSRange(text.startIndex..<text.endIndex, in: text)
+    for pattern in patterns {
+      guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+        let match = expression.firstMatch(in: text, range: range),
+        match.numberOfRanges > 1,
+        let group = Range(match.range(at: 1), in: text),
+        let value = Int(text[group])
+      else { continue }
+      return value
+    }
+    return nil
+  }
+
+  private static func header(_ name: String, in response: HTTPURLResponse) -> String? {
+    guard let raw = response.value(forHTTPHeaderField: name)?
+      .trimmingCharacters(in: .whitespaces), !raw.isEmpty
+    else { return nil }
+    return raw
+  }
+
+  private static func httpDate(_ raw: String) -> Date? {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "GMT")
+    formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+    return formatter.date(from: raw)
+  }
+}
+
 extension APIError: LocalizedError {
   package var errorDescription: String? {
     var parts = [message]
@@ -119,6 +306,26 @@ private struct OpenAIErrorEnvelope: Decodable {
     var code: String?
     var param: String?
     var metadata: JSONValue?
+
+    private enum CodingKeys: String, CodingKey {
+      case message, type, code, param, metadata
+    }
+
+    init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      message = try c.decode(String.self, forKey: .message)
+      type = try? c.decodeIfPresent(String.self, forKey: .type)
+      // Some relays send a numeric code; keep it as text.
+      if let text = try? c.decodeIfPresent(String.self, forKey: .code) {
+        code = text
+      } else if let number = try? c.decodeIfPresent(Int.self, forKey: .code) {
+        code = String(number)
+      } else {
+        code = nil
+      }
+      param = try? c.decodeIfPresent(String.self, forKey: .param)
+      metadata = try? c.decodeIfPresent(JSONValue.self, forKey: .metadata)
+    }
   }
 }
 
