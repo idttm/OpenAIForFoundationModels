@@ -8,6 +8,10 @@ package enum ResponseInputItem: Sendable, Hashable, Codable {
   /// A reasoning item the model returned, sent back so a tool loop keeps its
   /// reasoning (`encrypted_content` is what a stateless request needs).
   case reasoning(id: String, encryptedContent: String?, summary: [String])
+  /// An assistant message sent back in its output form, with its `msg_…`
+  /// id: `{"type":"message","role":"assistant","id":…,"status":"completed",
+  /// "content":[{"type":"output_text","text":…,"annotations":[]}]}`.
+  case outputMessage(id: String, text: String)
 
   package static func developer(_ text: String) -> Self {
     .message(role: .developer, content: .text(text))
@@ -32,9 +36,15 @@ package enum ResponseInputItem: Sendable, Hashable, Codable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case type, role, content, id, name, arguments, output, summary
+    case type, role, content, id, name, arguments, output, summary, status
     case callID = "call_id"
     case encryptedContent = "encrypted_content"
+  }
+
+  private struct OutputText: Codable {
+    var type: String
+    var text: String
+    var annotations: [JSONValue]?
   }
 
   private struct SummaryText: Codable {
@@ -47,10 +57,16 @@ package enum ResponseInputItem: Sendable, Hashable, Codable {
     let type = try c.decodeIfPresent(String.self, forKey: .type) ?? "message"
     switch type {
     case "message":
-      self = .message(
-        role: try c.decode(MessageRole.self, forKey: .role),
-        content: try c.decode(InputContent.self, forKey: .content)
-      )
+      if let id = try c.decodeIfPresent(String.self, forKey: .id),
+        let parts = try? c.decode([OutputText].self, forKey: .content)
+      {
+        self = .outputMessage(id: id, text: parts.map(\.text).joined())
+      } else {
+        self = .message(
+          role: try c.decode(MessageRole.self, forKey: .role),
+          content: try c.decode(InputContent.self, forKey: .content)
+        )
+      }
     case "function_call":
       self = .functionCall(
         id: try c.decodeIfPresent(String.self, forKey: .id),
@@ -95,6 +111,12 @@ package enum ResponseInputItem: Sendable, Hashable, Codable {
       try c.encode("function_call_output", forKey: .type)
       try c.encode(callID, forKey: .callID)
       try c.encode(output, forKey: .output)
+    case .outputMessage(let id, let text):
+      try c.encode("message", forKey: .type)
+      try c.encode(MessageRole.assistant, forKey: .role)
+      try c.encode(id, forKey: .id)
+      try c.encode("completed", forKey: .status)
+      try c.encode([OutputText(type: "output_text", text: text, annotations: [])], forKey: .content)
     case .reasoning(let id, let encryptedContent, let summary):
       try c.encode("reasoning", forKey: .type)
       try c.encode(id, forKey: .id)

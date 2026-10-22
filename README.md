@@ -35,7 +35,7 @@ trademarks of their respective owners.
   for per-step and per-turn cost
 - A per-step policy (tools, `tool_choice`, `parallel_tool_calls`, a one-off
   instruction) and per-request options through `metadata:`
-- Retries before the first byte, and Foundation Models errors
+- Retries before any content reached the session, and Foundation Models errors
   (`LanguageModelError`) with OpenAI's details in their metadata
 - A public HTTP transport hook and a scripted transport for host tests
 - Actor-isolated model catalog; ids newer than the family table still work
@@ -190,8 +190,18 @@ A request effort wins over the model’s `reasoning:` and over a
 `reasoningLevel` hint, and is clamped to the efforts the model takes
 (`gpt-6-astra`, for example, takes no `none`). If OpenAI still rejects a
 reasoning setting (an effort, a summary for an unverified organization, or
-encrypted reasoning on a model without reasoning), the request is sent once
-more with the setting corrected from OpenAI’s error.
+encrypted reasoning on a model without reasoning), the request is sent again
+with the setting corrected from OpenAI’s error, at most two different
+corrections per request, and the executor remembers the rejection so later
+steps leave the setting out.
+
+Within a turn, each tool round’s reasoning items go back with that round, in
+the order OpenAI produced them (reasoning, a preamble message, the calls,
+with their item ids), and only to the same model id. A round whose calls
+were trimmed, or that ran a hosted tool the transcript does not record, goes
+back without its reasoning; earlier turns always do. If OpenAI rejects a
+replayed item, the request is sent once more without reasoning items or
+item ids.
 
 Reasoning summaries are opt-in: `OpenAIRequestOptions(reasoningSummary: .auto)`.
 
@@ -214,10 +224,11 @@ let policy = OpenAIStepPolicy { step in
   }
   return .default
 }
+let options = OpenAIRequestOptions(stepPolicy: policy)  // one value, reused
 let model = OpenAILanguageModel(
   name: "gpt-6-luna",
   auth: .apiKey(apiKey),
-  requestOptions: OpenAIRequestOptions(stepPolicy: policy)
+  requestOptions: options
 )
 ```
 
@@ -238,6 +249,13 @@ means a new executor per turn. Keep per-turn state in your own store, keyed
 by a value you pass in `metadata:`; the policy reads it from
 `step.metadata`.
 
+The same holds for every value with an identity: build the model once per
+configuration, or reuse its parts. A new `OpenAIStepPolicy`, `OpenAIPricing`
+or `OpenAITransportHandle` value means a new executor (and a new
+`URLSession`). Pass one `OpenAITransportHandle` as `transport:` to give
+several model values one executor; a bare transport is wrapped in a new
+handle each time.
+
 ## Usage and cost
 
 Every step reports OpenAI’s token counts once (input, cached input, output,
@@ -245,16 +263,18 @@ reasoning), so `session.usage` sums every tool round. OpenAI reports tokens,
 not money; give the model a price to get cost:
 
 ```swift
+// Created once and reused (see "Per-step policy" on executor identity).
 let pricing = OpenAIPricing { model, usage in
   guard let price = prices[model] else { return nil }
   let fresh = usage.inputTokens - usage.cachedInputTokens
   return (Double(fresh) * price.input + Double(usage.cachedInputTokens) * price.cached
     + Double(usage.outputTokens) * price.output) / 1_000_000
 }
+let options = OpenAIRequestOptions(pricing: pricing)
 let model = OpenAILanguageModel(
   name: "gpt-6-luna",
   auth: .apiKey(apiKey),
-  requestOptions: OpenAIRequestOptions(pricing: pricing)
+  requestOptions: options
 )
 
 let response = try await session.respond(to: "…")
@@ -264,6 +284,8 @@ let spent = OpenAIUsageMetadata.totalCost(in: session.transcript) // the session
 
 Each step’s cost is `OpenAIUsageMetadata.cost` on its usage and transcript
 entry; the last step of a turn also carries `OpenAIUsageMetadata.turnCost`.
+A refused or incomplete response still reports its usage before the error,
+and the error carries the same tokens and cost.
 
 ## Errors and retries
 
@@ -281,14 +303,30 @@ Failures are Foundation Models errors where the SDK has a case:
 | `insufficient_quota` (a 429), 402 | `OpenAIError.insufficientCredits` (not a rate limit) |
 | other HTTP, network, incomplete | `OpenAIError` |
 
-Every `LanguageModelError` carries OpenAI’s details: status, `code`, `type`,
-`param`, `x-request-id`, the response id and the attempt count
-(`OpenAIErrorMetadata`; `error.openAIStatusCode`, `error.openAIMetadata`).
+Every error carries OpenAI’s details: status, `code`, `type`, `param`,
+`x-request-id`, the response id, the attempt count, and the tokens and cost
+of a refused or incomplete response that still used them. On a
+`LanguageModelError` they are in its metadata (`OpenAIErrorMetadata`;
+`error.openAIStatusCode`, `error.openAIMetadata`). An `OpenAIError` carries
+them as the last associated value of its case (`error.details`,
+`error.metadata`); match a case without it, and equality ignores it:
+
+```swift
+do { … }
+catch OpenAIError.insufficientCredits { showBilling() }
+catch let error as OpenAIError {
+  log(error.details?.requestID)
+  if case .http(let status, _, _) = error, status >= 500 { retryLater() }
+}
+```
 
 Rate limits, 408, 500, 502, 503, 504 and lost connections are retried while
-nothing has reached the session yet (two retries by default, honouring the
-server’s wait); never after the first delta and never on cancellation.
-`OpenAIRequestOptions(retry: .disabled)` turns this off.
+no content has reached the session yet (two retries by default, honouring
+the server’s wait); never after the first delta and never on cancellation.
+`OpenAIRequestOptions(retry: .disabled)` turns this off. A connection lost
+after `response.created`, while the model reasons silently or runs a hosted
+web search, is retried too, and OpenAI may bill the abandoned attempt; the
+step’s `OpenAIUsageMetadata.attempts` shows when that happened.
 
 ## Testing with a scripted transport
 

@@ -5,7 +5,7 @@ import Testing
 @testable import OpenAIAPI
 @_spi(Testing) @testable import OpenAIForFoundationModels
 
-/// Item 8: retries before the first byte, through a real `LanguageModelSession`.
+/// Item 8: retries before any content reached the session, through a real `LanguageModelSession`.
 @Suite struct RetryTests {
   /// Records the waits a retry loop asks for instead of sleeping.
   actor SleepRecorder {
@@ -13,7 +13,7 @@ import Testing
     func record(_ delay: TimeInterval) { delays.append(delay) }
   }
 
-  /// A transport whose attempts can fail before or after the first byte.
+  /// A transport whose attempts can fail before a response or mid-stream.
   actor FlakyTransport: OpenAIHTTPTransport {
     enum Step: Sendable {
       case reply(ScriptedOpenAITransport.Reply)
@@ -228,7 +228,7 @@ import Testing
       Fixture.textReply(["must not be used"]),
     ])
     let session = makeSession(transport, retry: recording(into: sleeps))
-    #expect(await failure(of: session) as? OpenAIError == .insufficientCredits)
+    #expect(await failure(of: session) as? OpenAIError == .insufficientCredits())
     #expect((await transport.requestBodies).count == 1)
   }
 

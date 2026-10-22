@@ -124,28 +124,62 @@ final class DeliveryTrackingSink<Base: GenerationEventSink>: GenerationEventSink
   }
 }
 
-// MARK: - Reasoning items on the transcript
+// MARK: - Reasoning steps on the transcript
 
-/// One Responses reasoning item, stored on the step's `Transcript.Reasoning`
-/// metadata so a later request of the tool loop can send it back.
+/// One Responses reasoning item.
 struct ReplayableReasoning: Codable, Sendable, Equatable {
   var id: String
   var encryptedContent: String?
   var summary: [String]
+  /// The model id the request named; items go back only to the same model.
+  var model: String
 
   private enum CodingKeys: String, CodingKey {
-    case id, summary
+    case id, summary, model
     case encryptedContent = "encrypted_content"
   }
+}
 
-  /// The items stored on `reasoning` by this package (empty for reasoning
+/// A model step's Responses output items, in OpenAI's order, stored on the
+/// step's `Transcript.Reasoning` metadata so a later request of the same
+/// turn can send the step back as OpenAI produced it.
+struct ReplayableStep: Codable, Sendable, Equatable {
+  enum Item: Codable, Sendable, Equatable {
+    case reasoning(item: ReplayableReasoning)
+    /// An assistant message (`msg_…`); its text is the step's response entry.
+    case message(id: String)
+    /// A function call (`fc_…` item id, `call_id`); its arguments are the
+    /// step's tool-call entry.
+    case functionCall(id: String?, callID: String)
+  }
+
+  var items: [Item]
+  /// The step had output items the transcript does not record (a hosted
+  /// `web_search_call`, …), so it cannot be sent back faithfully.
+  var omitsHostedItems: Bool
+
+  var reasoning: [ReplayableReasoning] {
+    items.compactMap {
+      if case .reasoning(let item) = $0 { return item }
+      return nil
+    }
+  }
+
+  /// The step stored on `reasoning` by this package, or `nil` (reasoning
   /// written by any other executor).
-  static func items(in reasoning: Transcript.Reasoning) -> [ReplayableReasoning] {
-    guard let stored = reasoning.metadata[EventTranslator.reasoningItemsMetadataKey],
-      let data = stored.jsonString.data(using: .utf8),
-      let items = try? JSONDecoder().decode([ReplayableReasoning].self, from: data)
-    else { return [] }
-    return items.filter { !$0.id.isEmpty }
+  static func decode(from reasoning: Transcript.Reasoning) -> ReplayableStep? {
+    guard let stored = reasoning.metadata[EventTranslator.reasoningStepMetadataKey],
+      let data = stored.jsonString.data(using: .utf8)
+    else { return nil }
+    return try? JSONDecoder().decode(ReplayableStep.self, from: data)
+  }
+
+  /// The step as reasoning metadata.
+  func metadata() -> [String: GeneratedContent]? {
+    guard let data = try? JSONEncoder().encode(self),
+      let content = try? GeneratedContent(json: String(decoding: data, as: UTF8.self))
+    else { return nil }
+    return [EventTranslator.reasoningStepMetadataKey: content]
   }
 }
 
@@ -159,8 +193,9 @@ struct ReplayableReasoning: Codable, Sendable, Equatable {
 ///    arguments as they arrive; a tool call is announced once both its
 ///    `call_id` and name are known (earlier argument fragments are buffered),
 ///    so the framework sees exactly one call per OpenAI call;
-/// 2. the step's reasoning items (`id`, `encrypted_content`, summary) as
-///    reasoning metadata, when each finishes;
+/// 2. when the step has reasoning, its output items in order (reasoning
+///    `id`, `encrypted_content` and summary; message and call ids) as
+///    reasoning metadata, when each reasoning item finishes and at the end;
 /// 3. at the end, the step's entry metadata (model, response id, token
 ///    counts, cost) and its usage, on the tool-calls entry for a tool step
 ///    (no empty response entry is created) or on the response entry
@@ -182,8 +217,8 @@ struct EventTranslator: Sendable {
   /// with `updateUsage` at the end of the step.
   static let deltaTokenCount = 1
 
-  /// Reasoning metadata key holding the step's reasoning items as JSON.
-  static let reasoningItemsMetadataKey = "openai.reasoning_items"
+  /// Reasoning metadata key holding the step's ``ReplayableStep`` as JSON.
+  static let reasoningStepMetadataKey = "openai.reasoning_step"
   /// Tool-call metadata key holding the call's Responses item id (`fc_…`).
   static let itemIDMetadataKey = "openai.item_id"
 
@@ -213,6 +248,27 @@ struct EventTranslator: Sendable {
     var state = StepState()
     state.attempts = attempt
 
+    do {
+      try await consume(events, state: &state, sink: sink)
+    } catch let failure as APIError where failure.usage != nil && Self.billsOnFailure(failure.kind) {
+      // A refused or incomplete response still used tokens: report them
+      // (and their price) once, then fail with them on the error.
+      throw await failedStep(failure, state: &state, sink: sink)
+    }
+
+    await finish(&state, sink: sink)
+  }
+
+  /// Terminal failures whose response used tokens that OpenAI bills.
+  static func billsOnFailure(_ kind: APIError.Kind) -> Bool {
+    kind == .refusal || kind == .incomplete || kind == .contentFilter
+  }
+
+  private func consume(
+    _ events: AsyncThrowingStream<ResponseStreamEvent, Error>,
+    state: inout StepState,
+    sink: some GenerationEventSink
+  ) async throws {
     for try await event in events {
       try Task.checkCancellation()
 
@@ -256,8 +312,7 @@ struct EventTranslator: Sendable {
             await sink.emit(.responseText(entryID: responseEntryID, text: text))
           }
         }
-        for (index, item) in output.enumerated()
-        where item.type == "function_call" || item.type == "reasoning" {
+        for (index, item) in output.enumerated() {
           await accept(item, index: index, finished: true, state: &state, sink: sink)
         }
 
@@ -268,8 +323,6 @@ struct EventTranslator: Sendable {
         continue
       }
     }
-
-    await finish(&state, sink: sink)
   }
 
   // MARK: - Output items
@@ -307,19 +360,26 @@ struct EventTranslator: Sendable {
 
     case "reasoning":
       guard let id = item.id, !id.isEmpty else { return }
-      if state.reasoning[index] == nil { state.reasoningOrder.append(index) }
       var stored =
-        state.reasoning[index] ?? ReplayableReasoning(id: id, encryptedContent: nil, summary: [])
+        state.reasoning[index]
+        ?? ReplayableReasoning(id: id, encryptedContent: nil, summary: [], model: requestedModel)
       if let encrypted = item.encryptedContent, !encrypted.isEmpty {
         stored.encryptedContent = encrypted
       }
       let summary = (item.summary ?? []).compactMap(\.text).filter { !$0.isEmpty }
       if !summary.isEmpty { stored.summary = summary }
       state.reasoning[index] = stored
-      if finished { await emitReasoning(&state, sink: sink) }
+      if finished { await emitStep(&state, sink: sink) }
+
+    case "message":
+      if state.messages[index] == nil, let id = item.id, !id.isEmpty {
+        state.messages[index] = id
+      }
 
     default:
-      break
+      // A hosted tool's item (`web_search_call`, …): the transcript has no
+      // entry for it, so this step cannot be sent back as OpenAI produced it.
+      state.omitsHostedItems = true
     }
   }
 
@@ -361,20 +421,51 @@ struct EventTranslator: Sendable {
     call.announced = true
   }
 
-  private func emitReasoning(_ state: inout StepState, sink: some GenerationEventSink) async {
-    let items = state.reasoningOrder.compactMap { state.reasoning[$0] }
-    guard !items.isEmpty, items != state.emittedReasoning,
-      let data = try? JSONEncoder().encode(items),
-      let json = String(data: data, encoding: .utf8),
-      let content = try? GeneratedContent(json: json)
+  /// The step's output items in OpenAI's order, when it has reasoning.
+  private func step(_ state: StepState) -> ReplayableStep? {
+    guard !state.reasoning.isEmpty else { return nil }
+    let indices = Set(state.reasoning.keys).union(state.messages.keys).union(state.calls.keys)
+    var items: [ReplayableStep.Item] = []
+    for index in indices.sorted() {
+      if let reasoning = state.reasoning[index] {
+        items.append(.reasoning(item: reasoning))
+      } else if let message = state.messages[index] {
+        items.append(.message(id: message))
+      } else if let call = state.calls[index], let callID = call.callID, call.announced {
+        items.append(.functionCall(id: call.itemID, callID: callID))
+      }
+    }
+    return ReplayableStep(items: items, omitsHostedItems: state.omitsHostedItems)
+  }
+
+  private func emitStep(_ state: inout StepState, sink: some GenerationEventSink) async {
+    guard let step = step(state), step != state.emittedStep,
+      let values = step.metadata()
     else { return }
-    await sink.emit(
-      .reasoningMetadata(
-        entryID: reasoningEntryID,
-        values: [Self.reasoningItemsMetadataKey: content]
-      )
-    )
-    state.emittedReasoning = items
+    await sink.emit(.reasoningMetadata(entryID: reasoningEntryID, values: values))
+    state.emittedStep = step
+  }
+
+  /// Reports a failed response's usage on the step's entry and returns the
+  /// error with its cost.
+  private func failedStep(
+    _ failure: APIError,
+    state: inout StepState,
+    sink: some GenerationEventSink
+  ) async -> APIError {
+    var error = failure
+    guard let wire = failure.usage else { return error }
+    state.usage = wire
+    let tokens = Self.usage(of: wire)
+    let cost = pricing?.cost(model: requestedModel, usage: tokens)
+    let usage = stepUsage(tokens, entryValues: entryMetadata(state, cost: cost), cost: cost)
+    if state.calls.values.contains(where: \.announced) {
+      await sink.emit(.toolCallsUsage(entryID: toolCallsEntryID, usage: usage))
+    } else {
+      await sink.emit(.responseUsage(entryID: responseEntryID, usage: usage))
+    }
+    error.cost = cost
+    return error
   }
 
   // MARK: - End of step
@@ -393,7 +484,7 @@ struct EventTranslator: Sendable {
       if let id = call.callID { calls.append((id, call.name, call.itemID)) }
     }
 
-    await emitReasoning(&state, sink: sink)
+    await emitStep(&state, sink: sink)
 
     let tokens = state.usage.map(Self.usage(of:))
     let cost = tokens.flatMap { pricing?.cost(model: requestedModel, usage: $0) }
@@ -500,8 +591,9 @@ private struct StepState {
   var calls: [Int: PendingCall] = [:]
   var callOrder: [Int] = []
   var reasoning: [Int: ReplayableReasoning] = [:]
-  var reasoningOrder: [Int] = []
-  var emittedReasoning: [ReplayableReasoning] = []
+  var messages: [Int: String] = [:]
+  var omitsHostedItems = false
+  var emittedStep: ReplayableStep?
   /// HTTP attempts this step took (retries before any content + 1).
   var attempts = 1
 

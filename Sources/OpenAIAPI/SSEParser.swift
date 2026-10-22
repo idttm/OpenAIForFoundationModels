@@ -71,6 +71,10 @@ enum SSEParser {
           let decoder = JSONDecoder()
           var yielded = 0
           var consecutiveDecodeFailures = 0
+          // `response.refusal.done` is final, but `response.completed`
+          // follows with the same refusal and the response's usage: wait for
+          // it, and fail with the early refusal only if it never comes.
+          var earlyRefusal: APIError?
 
           for try await payload in payloads(from: bytes) {
             try Task.checkCancellation()
@@ -80,7 +84,15 @@ enum SSEParser {
                 from: Data(payload.utf8)
               )
               if case .failed(let error) = event {
+                if error.isEarlyRefusal, earlyRefusal == nil {
+                  earlyRefusal = error
+                  consecutiveDecodeFailures = 0
+                  continue
+                }
                 throw error
+              }
+              if case .completed = event, let earlyRefusal {
+                throw earlyRefusal
               }
               consecutiveDecodeFailures = 0
               yielded += 1
@@ -100,6 +112,7 @@ enum SSEParser {
             }
           }
 
+          if let earlyRefusal { throw earlyRefusal }
           guard yielded > 0 else {
             throw APIError(
               kind: .api,

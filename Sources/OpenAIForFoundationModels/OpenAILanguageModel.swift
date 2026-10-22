@@ -14,6 +14,13 @@ import OpenAIAPI
 /// let session = LanguageModelSession(model: model)
 /// let response = try await session.respond(to: "Plan a weekend in Kyoto.")
 /// ```
+///
+/// Foundation Models keeps one executor (with its `URLSession`) per distinct
+/// ``OpenAIExecutor/Configuration``. Build the model once per configuration
+/// and reuse it, or reuse the values that have an identity: a new
+/// ``OpenAITransportHandle``, ``OpenAIStepPolicy`` or ``OpenAIPricing`` value
+/// means a new executor. Per-conversation values belong in
+/// ``OpenAIRequestMetadata``.
 public struct OpenAILanguageModel: Sendable {
   public let model: OpenAIModel
   public let baseURL: URL
@@ -65,6 +72,9 @@ public struct OpenAILanguageModel: Sendable {
   ///   - timeout: `URLSession` request timeout, in seconds.
   ///   - transport: Custom HTTP transport. `nil` (default) uses `URLSession`.
   ///     Pass a scripted transport to run sessions in tests without a network.
+  ///     An ``OpenAITransportHandle`` is used as is, so model values built
+  ///     with one handle share one executor; any other transport gets a new
+  ///     handle.
   ///   - requestOptions: Retries (on by default), a per-step policy, a host
   ///     price for usage, reasoning summaries.
   public init(
@@ -95,7 +105,7 @@ public struct OpenAILanguageModel: Sendable {
       promptCacheKey: promptCacheKey,
       baseURL: baseURL,
       timeout: timeout,
-      transport: transport.map(OpenAITransportHandle.init),
+      transport: transport.map(OpenAITransportHandle.reusing),
       requestOptions: requestOptions
     )
   }
@@ -170,7 +180,7 @@ public struct OpenAILanguageModel: Sendable {
       promptCacheKey: promptCacheKey,
       baseURL: baseURL,
       timeout: timeout,
-      transport: transport.map(OpenAITransportHandle.init),
+      transport: transport.map(OpenAITransportHandle.reusing),
       requestOptions: requestOptions
     )
   }

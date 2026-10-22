@@ -13,7 +13,14 @@ import OpenAIAPI
 ///   with `LanguageModelError.rateLimited` and its `resetDate`;
 /// - HTTP 408, 500, 502, 503 and 504, and a rate-limit, timeout or server
 ///   error reported inside a `200` stream before any content;
-/// - a connection that is lost or cannot be opened before the first byte.
+/// - a connection that cannot be opened, or is lost before any content
+///   reached the session.
+///
+/// "Before any content" is not "before any work": a connection lost after
+/// `response.created`, while the model reasons silently (no summary) or runs
+/// a hosted web search, is retried, and OpenAI may bill the abandoned
+/// attempt's tokens. The step's ``OpenAIUsageMetadata/attempts`` says when
+/// that happened.
 ///
 /// Never retried: other 4xx (bad requests, credentials, quota and billing —
 /// `insufficient_quota` arrives as a 429 and is not a rate limit — moderation),
@@ -25,10 +32,12 @@ import OpenAIAPI
 /// ``OpenAIUsageMetadata/attempts`` on the step's usage and transcript entry,
 /// and every mapped error carries ``OpenAIErrorMetadata/attempts``.
 ///
-/// Separately from this policy, a request whose reasoning settings the model
-/// rejects (an unsupported `reasoning.effort`, `reasoning.summary` or
-/// `include`) is sent once more with them adjusted; see
-/// ``OpenAIReasoning``. ``disabled`` does not turn that off.
+/// Separately from this policy, a request whose reasoning settings or
+/// replayed reasoning items the model rejects (an unsupported
+/// `reasoning.effort`, `reasoning.summary`, `include`, or an `rs_` / `fc_` /
+/// `msg_` item) is sent again with them corrected, at most two different
+/// corrections per request; see ``OpenAIReasoning``. ``disabled`` does not
+/// turn that off.
 public struct OpenAIRetryPolicy: Hashable, Sendable {
   /// Retries after the first attempt; `0` turns retries off.
   public var maxRetries: Int

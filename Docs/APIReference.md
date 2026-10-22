@@ -28,7 +28,7 @@ override).
 
 ## `OpenAIRequestOptions`
 
-- `retry: OpenAIRetryPolicy` — retries before the first byte (`.default`:
+- `retry: OpenAIRetryPolicy` — retries before any content reached the session (`.default`:
   two; `.disabled`).
 - `stepPolicy: OpenAIStepPolicy?` — per-request tools, `tool_choice`,
   `parallel_tool_calls` and instruction (`OpenAIStepContext` →
@@ -110,7 +110,11 @@ count, and the corresponding `OpenAIError`.
 `OpenAIError` remains for credentials (401), quota and billing
 (`insufficient_quota`, 402 → `.insufficientCredits`), endpoint policy, other
 HTTP and network failures, empty streams and incomplete responses
-(`.incomplete(reason:)`).
+(`.incomplete(reason:)`). Each case that comes from a request carries
+`OpenAIError.Details` as its last associated value (defaulted, so cases
+match without it and equality ignores it): status, `code`, `type`, `param`,
+`x-request-id`, response id, attempts, and the tokens and cost of a response
+that still used them; `error.details`, `error.metadata`.
 
 ## Compatibility notes
 

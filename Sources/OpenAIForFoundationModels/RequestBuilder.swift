@@ -27,17 +27,25 @@ enum RequestBuilder {
   ) throws -> Built {
     var input = try transcriptInput(
       from: request.transcript,
+      modelID: model.id,
       replaysStoredReasoning: storeResponses
     )
 
     // Called once per request; a retry resends this body, so it reuses the decision.
     let step = stepDecision(for: request, policy: options.stepPolicy)
 
-    let functionTools = try resolveTools(
-      request.enabledToolDefinitions,
-      model: model,
-      strict: strictCapabilities
-    )
+    // Only tools that are sent are converted and gated: with `.none` a
+    // request never fails on a tool it does not offer.
+    let functionTools: [ToolDefinition]
+    if case .none = step.tools {
+      functionTools = []
+    } else {
+      functionTools = try resolveTools(
+        request.enabledToolDefinitions,
+        model: model,
+        strict: strictCapabilities
+      )
+    }
     let builtIns = responseBuiltIns(builtInTools, model: model, strict: strictCapabilities)
     let selection = selectTools(
       functions: functionTools,
@@ -210,14 +218,17 @@ enum RequestBuilder {
 
   // MARK: - Transcript → input items
 
-  /// Items of one model response (a run of response, reasoning and tool-call
-  /// entries) before they are written to the input.
+  /// One model response (a run of response, reasoning and tool-call
+  /// entries) of the transcript.
   private struct PendingStep {
     var texts: [String] = []
-    var reasoning: [ReplayableReasoning] = []
+    var records: [ReplayableStep] = []
     var calls: [(call: Transcript.ToolCall, itemID: String?)] = []
+    /// After the transcript's latest prompt.
+    var inCurrentTurn = false
 
-    var isEmpty: Bool { texts.isEmpty && reasoning.isEmpty && calls.isEmpty }
+    var isEmpty: Bool { texts.isEmpty && records.isEmpty && calls.isEmpty }
+    var text: String { texts.filter { !$0.isEmpty }.joined(separator: "\n\n") }
   }
 
   /// An input item and the model response (step) it came from.
@@ -226,55 +237,55 @@ enum RequestBuilder {
     var step: Int?
   }
 
+  /// The transcript as Responses input items.
+  ///
+  /// Every step is first written plainly (its text as an assistant message,
+  /// its calls without item ids) and tool pairing is repaired. A step of the
+  /// current turn is then sent back as OpenAI produced it (reasoning,
+  /// message and calls in their original order, with their item ids) only
+  /// when ``replaysStep`` allows it; otherwise it stays plain, which OpenAI
+  /// always accepts.
   private static func transcriptInput(
     from transcript: Transcript,
+    modelID: String,
     replaysStoredReasoning: Bool = false
   ) throws -> [ResponseInputItem] {
+    let entries = Array(transcript)
+    let latestPrompt = entries.lastIndex { entry in
+      if case .prompt = entry { return true }
+      return false
+    }
     var items: [TaggedItem] = []
+    var steps: [PendingStep] = []
     var step = PendingStep()
-    var stepCount = 0
 
     func flush() {
       guard !step.isEmpty else { return }
-      defer {
-        step = PendingStep()
-        stepCount += 1
-      }
-      // In the order OpenAI produced them: reasoning, message, calls.
-      for reasoning in step.reasoning
-      where reasoning.encryptedContent != nil || replaysStoredReasoning {
-        items.append(
-          TaggedItem(
-            item: .reasoning(
-              id: reasoning.id,
-              encryptedContent: reasoning.encryptedContent,
-              summary: reasoning.summary
-            ),
-            step: stepCount
-          )
-        )
-      }
-      let text = step.texts.filter { !$0.isEmpty }.joined(separator: "\n\n")
+      let index = steps.count
+      let text = step.text
       if !text.isEmpty {
         // An empty assistant message says nothing; it is never sent.
-        items.append(TaggedItem(item: .assistant(text), step: stepCount))
+        items.append(TaggedItem(item: .assistant(text), step: index))
       }
-      for (call, itemID) in step.calls {
+      for (call, _) in step.calls {
         items.append(
           TaggedItem(
             item: .functionCall(
-              id: itemID,
+              id: nil,
               callID: call.id,
               name: call.toolName,
               arguments: call.arguments.jsonString
             ),
-            step: stepCount
+            step: index
           )
         )
       }
+      steps.append(step)
+      step = PendingStep()
     }
 
-    for entry in transcript {
+    for (position, entry) in entries.enumerated() {
+      let inCurrentTurn = latestPrompt.map { position > $0 } ?? true
       switch entry {
       case .instructions(let instructions):
         flush()
@@ -291,14 +302,17 @@ enum RequestBuilder {
         )
 
       case .response(let response):
+        step.inCurrentTurn = inCurrentTurn
         step.texts.append(text(of: response.segments))
 
       case .reasoning(let reasoning):
-        // Only this package's own items; reasoning from another executor has
-        // no Responses form.
-        step.reasoning += ReplayableReasoning.items(in: reasoning)
+        step.inCurrentTurn = inCurrentTurn
+        // Only this package's own record; reasoning from another executor
+        // has no Responses form.
+        if let record = ReplayableStep.decode(from: reasoning) { step.records.append(record) }
 
       case .toolCalls(let calls):
+        step.inCurrentTurn = inCurrentTurn
         for call in calls {
           let itemID: String?
           if let stored = call.metadata[EventTranslator.itemIDMetadataKey],
@@ -326,7 +340,110 @@ enum RequestBuilder {
     }
     flush()
 
-    return repairToolPairing(items)
+    let keep = repairToolPairing(items)
+
+    // Which calls of each step survived the repair.
+    var keptCalls: [Int: Set<String>] = [:]
+    for (index, tagged) in items.enumerated() where keep[index] {
+      if case .functionCall(_, let callID, _, _) = tagged.item, let owner = tagged.step {
+        keptCalls[owner, default: []].insert(callID)
+      }
+    }
+
+    var result: [ResponseInputItem] = []
+    result.reserveCapacity(items.count)
+    var replayed = Set<Int>()
+    for (index, tagged) in items.enumerated() where keep[index] {
+      guard let owner = tagged.step,
+        let original = replay(
+          steps[owner],
+          keptCalls: keptCalls[owner] ?? [],
+          modelID: modelID,
+          storesResponses: replaysStoredReasoning
+        )
+      else {
+        result.append(tagged.item)
+        continue
+      }
+      if replayed.insert(owner).inserted { result += original }
+    }
+    return result
+  }
+
+  /// The step's items as OpenAI produced them, or `nil` to send it plainly.
+  ///
+  /// A step goes back with its reasoning only when all of these hold;
+  /// dropping reasoning (and the item ids that depend on it) is always
+  /// accepted, while a broken or foreign dependency is a 400:
+  /// - it is in the current turn (after the latest prompt);
+  /// - it has exactly one stored record, from the same model id;
+  /// - every reasoning item carries `encrypted_content` (or responses are
+  ///   stored);
+  /// - it had no hosted-tool item the transcript does not record;
+  /// - every one of its calls survived pairing repair, and the record names
+  ///   exactly those calls;
+  /// - its text matches the record (one message, or none).
+  private static func replay(
+    _ step: PendingStep,
+    keptCalls: Set<String>,
+    modelID: String,
+    storesResponses: Bool
+  ) -> [ResponseInputItem]? {
+    guard step.inCurrentTurn, step.records.count == 1, let record = step.records.first,
+      !record.omitsHostedItems
+    else { return nil }
+    let reasoning = record.reasoning
+    guard !reasoning.isEmpty,
+      reasoning.allSatisfy({ $0.model == modelID }),
+      storesResponses || reasoning.allSatisfy({ $0.encryptedContent != nil })
+    else { return nil }
+
+    let stepCalls = step.calls.map(\.call.id)
+    guard !stepCalls.isEmpty, Set(stepCalls) == keptCalls, Set(stepCalls).count == stepCalls.count
+    else { return nil }
+    var recordCalls: [String] = []
+    var messageIDs: [String] = []
+    for item in record.items {
+      switch item {
+      case .functionCall(_, let callID): recordCalls.append(callID)
+      case .message(let id): messageIDs.append(id)
+      case .reasoning: break
+      }
+    }
+    let text = step.text
+    guard recordCalls.sorted() == stepCalls.sorted(),
+      messageIDs.count <= 1,
+      messageIDs.isEmpty == text.isEmpty
+    else { return nil }
+
+    var output: [ResponseInputItem] = []
+    for item in record.items {
+      switch item {
+      case .reasoning(let reasoning):
+        output.append(
+          .reasoning(
+            id: reasoning.id,
+            encryptedContent: reasoning.encryptedContent,
+            summary: reasoning.summary
+          )
+        )
+      case .message(let id):
+        output.append(.outputMessage(id: id, text: text))
+      case .functionCall(let recordedID, let callID):
+        guard let match = step.calls.first(where: { $0.call.id == callID }) else {
+          return nil
+        }
+        output.append(
+          .functionCall(
+            id: recordedID ?? match.itemID,
+            callID: callID,
+            name: match.call.toolName,
+            arguments: match.call.arguments.jsonString
+          )
+        )
+      }
+    }
+    return output
   }
 
   // MARK: - Tool call / output pairing
@@ -344,11 +461,8 @@ enum RequestBuilder {
   ///   made before the last user or developer message) is dropped;
   /// - a repeated `call_id` keeps its first call and first output.
   ///
-  /// Reasoning items go back only with a function call of their own step
-  /// (that is what OpenAI requires them for). A call keeps its `fc_…` item id
-  /// only when its step's reasoning goes with it, because OpenAI rejects an
-  /// item id whose reasoning item is missing.
-  private static func repairToolPairing(_ items: [TaggedItem]) -> [ResponseInputItem] {
+  /// Returns which items to keep.
+  private static func repairToolPairing(_ items: [TaggedItem]) -> [Bool] {
     var keep = Array(repeating: true, count: items.count)
     var openCalls: [String: Int] = [:]
     var seenCallIDs = Set<String>()
@@ -376,33 +490,7 @@ enum RequestBuilder {
         break
       }
     }
-
-    var stepsWithCalls = Set<Int>()
-    for (index, tagged) in items.enumerated() where keep[index] {
-      if case .functionCall = tagged.item, let step = tagged.step { stepsWithCalls.insert(step) }
-    }
-    var stepsWithReasoning = Set<Int>()
-    for (index, tagged) in items.enumerated() {
-      guard case .reasoning = tagged.item, let step = tagged.step else { continue }
-      if stepsWithCalls.contains(step) {
-        stepsWithReasoning.insert(step)
-      } else {
-        keep[index] = false
-      }
-    }
-
-    var result: [ResponseInputItem] = []
-    result.reserveCapacity(items.count)
-    for (index, tagged) in items.enumerated() where keep[index] {
-      if case .functionCall(let itemID, let callID, let name, let arguments) = tagged.item,
-        itemID != nil, !(tagged.step.map(stepsWithReasoning.contains) ?? false)
-      {
-        result.append(.functionCall(id: nil, callID: callID, name: name, arguments: arguments))
-      } else {
-        result.append(tagged.item)
-      }
-    }
-    return result
+    return keep
   }
 
   // MARK: - Capability gates

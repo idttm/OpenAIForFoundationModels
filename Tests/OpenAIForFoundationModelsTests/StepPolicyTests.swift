@@ -97,6 +97,27 @@ import Testing
     #expect(withBuiltIns.tools == nil)
   }
 
+  @Test func noneNeverValidatesTheToolsItDoesNotSend() throws {
+    let request = Fixture.request(
+      [Fixture.prompt("Answer in text")],
+      tools: [try Fixture.toolDefinition("echo")]
+    )
+    let noTools = OpenAIModel(id: "plain", capabilities: .unknown)
+    // `.all` sends the tool, so the strict capability gate applies.
+    #expect(throws: LanguageModelError.self) {
+      _ = try RequestBuilder.build(from: request, model: noTools, strictCapabilities: true)
+    }
+    // `.none` sends no tool, so nothing about the tool can fail the request.
+    let built = try RequestBuilder.build(
+      from: request,
+      model: noTools,
+      strictCapabilities: true,
+      options: OpenAIRequestOptions(stepPolicy: OpenAIStepPolicy { _ in OpenAIStepDecision(tools: .none) })
+    ).request
+    #expect(built.tools == nil)
+    #expect(built.toolChoice == nil)
+  }
+
   @Test func toolChoiceOverridesGenerationOptions() throws {
     let required = GenerationOptions(toolCallingMode: .required)
     #expect(try build(OpenAIStepDecision(toolChoice: .auto), generationOptions: required).toolChoice == .auto)

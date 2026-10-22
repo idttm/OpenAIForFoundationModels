@@ -120,7 +120,7 @@ package struct ResponseContent: Sendable, Hashable, Decodable {
   package var refusal: String?
 }
 
-package struct ResponseUsage: Sendable, Hashable, Decodable {
+package struct ResponseUsage: Sendable, Hashable, Codable {
   package var inputTokens: Int?
   package var outputTokens: Int?
   package var totalTokens: Int?
@@ -135,14 +135,14 @@ package struct ResponseUsage: Sendable, Hashable, Decodable {
     case outputTokensDetails = "output_tokens_details"
   }
 
-  package struct InputTokenDetails: Sendable, Hashable, Decodable {
+  package struct InputTokenDetails: Sendable, Hashable, Codable {
     package var cachedTokens: Int?
     private enum CodingKeys: String, CodingKey {
       case cachedTokens = "cached_tokens"
     }
   }
 
-  package struct OutputTokenDetails: Sendable, Hashable, Decodable {
+  package struct OutputTokenDetails: Sendable, Hashable, Codable {
     package var reasoningTokens: Int?
     private enum CodingKeys: String, CodingKey {
       case reasoningTokens = "reasoning_tokens"
@@ -254,33 +254,36 @@ extension ResponseStreamEvent: Decodable {
       self = .ignored(type: type)
 
     case "response.refusal.done":
-      self = .failed(
-        APIError(
-          refusal: try c.decode(String.self, forKey: .refusal),
-          responseID: try c.decodeIfPresent(String.self, forKey: .responseID)
-        )
+      // Marked so the parser can wait for `response.completed`, which repeats
+      // the refusal with the response's usage.
+      var error = APIError(
+        refusal: try c.decode(String.self, forKey: .refusal),
+        responseID: try c.decodeIfPresent(String.self, forKey: .responseID)
       )
+      error.metadata = (error.metadata ?? [:]).merging(
+        [APIError.eventMetadataKey: type],
+        uniquingKeysWith: { _, new in new }
+      )
+      self = .failed(error)
 
     case "response.completed":
       let response = try c.decode(ResponseSummary.self, forKey: .response)
       if let refusal = response.refusalMessage {
-        self = .failed(APIError(refusal: refusal, responseID: response.id))
+        var error = APIError(refusal: refusal, responseID: response.id)
+        error.usage = response.usage
+        self = .failed(error)
       } else {
         self = .completed(response)
       }
 
     case "response.failed", "response.incomplete":
       let response = try c.decode(ResponseSummary.self, forKey: .response)
-      if type == "response.incomplete" {
-        self = .failed(
-          APIError(
-            incompleteReason: response.incompleteDetails?.reason,
-            responseID: response.id
-          )
-        )
-      } else {
-        self = .failed(APIError(responseError: response.error, responseID: response.id))
-      }
+      var error =
+        type == "response.incomplete"
+        ? APIError(incompleteReason: response.incompleteDetails?.reason, responseID: response.id)
+        : APIError(responseError: response.error, responseID: response.id)
+      error.usage = response.usage
+      self = .failed(error)
 
     case "error":
       // Responses SSE errors are flat; retain relay compatibility with envelopes.
@@ -296,6 +299,15 @@ extension ResponseStreamEvent: Decodable {
 }
 
 extension APIError {
+  /// `metadata` key naming the stream event an error came from, when the
+  /// parser treats it specially (`response.refusal.done`).
+  package static let eventMetadataKey = "event"
+
+  /// A refusal from `response.refusal.done`, before `response.completed`.
+  package var isEarlyRefusal: Bool {
+    kind == .refusal && metadata?[Self.eventMetadataKey] == "response.refusal.done"
+  }
+
   fileprivate init(responseError: ResponseErrorPayload?, responseID: String?) {
     let message = responseError?.message ?? "OpenAI response failed."
     self.init(

@@ -74,3 +74,51 @@ import Testing
     #expect(context.stepIndex == 0)
   }
 }
+
+/// One executor per configuration: values with an identity are reused, not
+/// re-created per model value.
+@Suite struct ExecutorIdentityTests {
+  @Test func aHandlePassedAsTheTransportIsUsedAsIs() {
+    let handle = OpenAITransportHandle(ScriptedOpenAITransport())
+    let first = OpenAILanguageModel(name: "gpt-6-luna", auth: .apiKey("k"), transport: handle)
+    let second = OpenAILanguageModel(name: "gpt-6-luna", auth: .apiKey("k"), transport: handle)
+    #expect(first.transport == handle)
+    #expect(first.executorConfiguration == second.executorConfiguration)
+
+    // A bare transport gets a new handle each time: a new executor.
+    let scripted = ScriptedOpenAITransport()
+    let a = OpenAILanguageModel(name: "gpt-6-luna", auth: .apiKey("k"), transport: scripted)
+    let b = OpenAILanguageModel(name: "gpt-6-luna", auth: .apiKey("k"), transport: scripted)
+    #expect(a.executorConfiguration != b.executorConfiguration)
+  }
+
+  @Test func oneOptionsValueKeepsOneExecutorAcrossModelValues() {
+    let pricing = OpenAIPricing { _, _ in nil }
+    let policy = OpenAIStepPolicy { _ in .default }
+    let options = OpenAIRequestOptions(stepPolicy: policy, pricing: pricing)
+    let a = OpenAILanguageModel(name: "gpt-6-luna", auth: .apiKey("k"), requestOptions: options)
+    let b = OpenAILanguageModel(name: "gpt-6-luna", auth: .apiKey("k"), requestOptions: options)
+    #expect(a.executorConfiguration == b.executorConfiguration)
+    let rebuilt = OpenAILanguageModel(
+      name: "gpt-6-luna",
+      auth: .apiKey("k"),
+      requestOptions: OpenAIRequestOptions(stepPolicy: policy, pricing: OpenAIPricing { _, _ in nil })
+    )
+    #expect(a.executorConfiguration != rebuilt.executorConfiguration)
+  }
+
+  @Test func aSharedHandleStillServesEveryRequest() async throws {
+    let scripted = ScriptedOpenAITransport(replies: [Fixture.textReply(["one"]), Fixture.textReply(["two"])])
+    let handle = OpenAITransportHandle(scripted)
+    let options = OpenAIRequestOptions(retry: .disabled)
+    let first = LanguageModelSession(
+      model: OpenAILanguageModel(name: "gpt-6-luna", auth: .apiKey("k"), transport: handle, requestOptions: options)
+    )
+    let second = LanguageModelSession(
+      model: OpenAILanguageModel(name: "gpt-6-luna", auth: .apiKey("k"), transport: handle, requestOptions: options)
+    )
+    #expect(try await first.respond(to: "A").content == "one")
+    #expect(try await second.respond(to: "B").content == "two")
+    #expect((await scripted.requestBodies).count == 2)
+  }
+}

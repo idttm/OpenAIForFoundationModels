@@ -87,9 +87,9 @@ import Testing
         body: Fixture.errorBody("You exceeded your current quota.", type: "insufficient_quota", code: "insufficient_quota")
       )
     ])
-    #expect(quota as? OpenAIError == .insufficientCredits)
+    #expect(quota as? OpenAIError == .insufficientCredits())
     let billing = await failure([.error(status: 402, body: Fixture.errorBody("Payment required"))])
-    #expect(billing as? OpenAIError == .insufficientCredits)
+    #expect(billing as? OpenAIError == .insufficientCredits())
   }
 
   @Test(arguments: [408, 504])
@@ -106,7 +106,7 @@ import Testing
 
   @Test func credentialsComeFromTheStatusNotFromWordsInTheMessage() async throws {
     let unauthorized = await failure([.error(status: 401, body: Fixture.errorBody("Incorrect API key provided."))])
-    #expect(unauthorized as? OpenAIError == .missingOrInvalidCredential)
+    #expect(unauthorized as? OpenAIError == .missingOrInvalidCredential())
 
     // 0.1.0 read "api key" and "quota" anywhere in a message.
     let message = "The api key header is ignored for this quota project parameter."
@@ -208,6 +208,82 @@ import Testing
     #expect(error.openAIMetadata[OpenAIErrorMetadata.requestID] as? String == "req_stream")
     #expect(error.openAIMetadata[OpenAIErrorMetadata.responseID] as? String == "resp_fail")
     #expect(error.openAIStatusCode == nil)
+  }
+
+  // MARK: - Diagnostics on errors that stay OpenAIError
+
+  @Test func aQuotaErrorCarriesOpenAIsDetails() async throws {
+    let error = await failure([
+      .error(
+        status: 429,
+        body: Fixture.errorBody("You exceeded your current quota.", type: "insufficient_quota", code: "insufficient_quota"),
+        headers: ["x-request-id": "req_quota", "openai-organization": "org-secret"]
+      )
+    ])
+    let quota = try #require(error as? OpenAIError)
+    // Hosts match the case without a payload.
+    guard case .insufficientCredits = quota else {
+      Issue.record("expected insufficientCredits, got \(quota)")
+      return
+    }
+    let details = try #require(quota.details)
+    #expect(details.statusCode == 429)
+    #expect(details.code == "insufficient_quota")
+    #expect(details.type == "insufficient_quota")
+    #expect(details.requestID == "req_quota")
+    #expect(details.attempts == 1)
+    #expect(quota.metadata[OpenAIErrorMetadata.requestID] as? String == "req_quota")
+    #expect(quota.metadata[OpenAIErrorMetadata.statusCode] as? Int == 429)
+    // Never headers beyond the request id.
+    #expect(!quota.metadata.values.contains { ($0 as? String) == "org-secret" })
+  }
+
+  @Test func anExhausted503RetryCarriesItsAttempts() async throws {
+    var retry = OpenAIRetryPolicy.default
+    retry.environment = RetryEnvironment(sleep: { _ in }, random: { 0 })
+    let unavailable = Fixture.errorBody("The server is overloaded", type: "server_error")
+    let transport = ScriptedOpenAITransport(replies: [
+      .error(status: 503, body: unavailable, headers: ["x-request-id": "req_1"]),
+      .error(status: 503, body: unavailable, headers: ["x-request-id": "req_2"]),
+      .error(status: 503, body: unavailable, headers: ["x-request-id": "req_3"]),
+    ])
+    let session = LanguageModelSession(
+      model: Fixture.model(transport: transport, options: OpenAIRequestOptions(retry: retry))
+    )
+    do {
+      _ = try await session.respond(to: "Fail.")
+      Issue.record("three 503s succeeded")
+    } catch let error as OpenAIError {
+      guard case .http(503, "The server is overloaded", let details) = error else {
+        Issue.record("expected HTTP 503, got \(error)")
+        return
+      }
+      #expect(details.attempts == 3)
+      #expect(details.statusCode == 503)
+      #expect(details.type == "server_error")
+      #expect(details.requestID == "req_3", "the last attempt's request id")
+      #expect(error.metadata[OpenAIErrorMetadata.attempts] as? Int == 3)
+    }
+  }
+
+  @Test func casesMatchWithoutTheirPayloadAndEqualityIgnoresDetails() {
+    func classify(_ error: any Error) -> String {
+      do { throw error } catch OpenAIError.insufficientCredits {
+        return "billing"
+      } catch OpenAIError.http(let status, _, _) {
+        return "http \(status)"
+      } catch {
+        return "other"
+      }
+    }
+    #expect(classify(OpenAIError.insufficientCredits(details: .init(statusCode: 402, attempts: 1))) == "billing")
+    #expect(classify(OpenAIError.http(status: 500, message: "x")) == "http 500")
+    #expect(
+      OpenAIError.http(status: 500, message: "x", details: .init(requestID: "a"))
+        == OpenAIError.http(status: 500, message: "x")
+    )
+    #expect(OpenAIError.http(status: 500, message: "x") != OpenAIError.http(status: 502, message: "x"))
+    #expect(OpenAIError.invalidEndpoint("x").details == nil)
   }
 
   @Test func capabilityGatesUseTheNativeErrorForEveryCapability() throws {

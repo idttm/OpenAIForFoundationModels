@@ -11,12 +11,12 @@ struct ErrorMapperTests {
     let auth = ErrorMapper.map(
       APIError(kind: .authentication, message: "bad key", statusCode: 401)
     )
-    #expect(auth as? OpenAIError == .missingOrInvalidCredential)
+    #expect(auth as? OpenAIError == .missingOrInvalidCredential())
 
     let quota = ErrorMapper.map(
       APIError(kind: .insufficientCredits, message: "quota", statusCode: 429)
     )
-    #expect(quota as? OpenAIError == .insufficientCredits)
+    #expect(quota as? OpenAIError == .insufficientCredits())
   }
 
   @Test("Maps refusal and incomplete responses to explicit public errors")

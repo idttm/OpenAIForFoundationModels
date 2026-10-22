@@ -140,13 +140,17 @@ struct EventTranslatorTests {
       #"{"type":"response.completed","response":{"id":"resp_r","status":"completed","output":[{"id":"rs_1","type":"reasoning","content":[{"type":"reasoning_text","text":"secret chain"}]},{"type":"message","content":[{"type":"output_text","text":"Answer"}]}]}}"#,
     ])
     guard case .reasoningMetadata("reasoning", let values) = recorded.first,
-      let stored = values[EventTranslator.reasoningItemsMetadataKey]
+      let stored = values[EventTranslator.reasoningStepMetadataKey]
     else {
       Issue.record("expected reasoning metadata first, got \(recorded)")
       return
     }
-    let items = try JSONDecoder().decode([ReplayableReasoning].self, from: Data(stored.jsonString.utf8))
-    #expect(items == [ReplayableReasoning(id: "rs_1", encryptedContent: "opaque", summary: ["Why"])])
+    let step = try JSONDecoder().decode(ReplayableStep.self, from: Data(stored.jsonString.utf8))
+    #expect(
+      step.reasoning
+        == [ReplayableReasoning(id: "rs_1", encryptedContent: "opaque", summary: ["Why"], model: "gpt-5-mini")]
+    )
+    #expect(!step.omitsHostedItems)
     // The no-delta fallback reads only message output text.
     #expect(recorded.contains(.responseText(entryID: "response", text: "Answer")))
     #expect(!recorded.contains(.responseText(entryID: "response", text: "secret chainAnswer")))

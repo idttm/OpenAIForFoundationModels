@@ -68,6 +68,8 @@ public struct OpenAIExecutor: LanguageModelExecutor {
 
   private let configuration: Configuration
   private let client: OpenAIClient
+  /// Reasoning settings this model rejected; later requests leave them out.
+  private let learned = LearnedReasoningLimits()
 
   public init(configuration: Configuration) throws {
     try EndpointPolicy.validateBaseURL(
@@ -163,8 +165,8 @@ public struct OpenAIExecutor: LanguageModelExecutor {
   // MARK: - Private
 
   /// Streams one model step, retrying per ``OpenAIRetryPolicy`` while no
-  /// event of the failed attempt has reached the channel, and correcting
-  /// rejected reasoning settings once (``ReasoningCompatibility``).
+  /// event of the failed attempt has reached the channel, and correcting up
+  /// to two rejected reasoning settings (``ReasoningCompatibility``).
   private func stream(
     _ firstRequest: ResponseRequest,
     with translator: EventTranslator,
@@ -174,10 +176,11 @@ public struct OpenAIExecutor: LanguageModelExecutor {
     let policy = configuration.requestOptions.retry
     let environment = policy.environment ?? .live
     var request = firstRequest
+    learned.apply(to: &request, model: configuration.model)
     var attempt = 1
     var transientRetries = 0
     var waited: TimeInterval = 0
-    var correctedReasoning = false
+    var corrections = Set<ReasoningCompatibility.Kind>()
 
     while true {
       let sink = DeliveryTrackingSink(base: channel)
@@ -190,15 +193,17 @@ public struct OpenAIExecutor: LanguageModelExecutor {
         return
       } catch {
         let undelivered = !sink.delivered && !Task.isCancelled
-        if undelivered, !correctedReasoning,
-          let corrected = ReasoningCompatibility.adjusted(
-            request,
+        // Up to two corrections per request, each of a different kind.
+        if undelivered, corrections.count < 2,
+          let correction = ReasoningCompatibility.correction(
+            for: request,
             after: error,
             model: configuration.model
-          )
+          ),
+          corrections.insert(correction.kind).inserted
         {
-          request = corrected
-          correctedReasoning = true
+          learned.record(correction)
+          request = correction.request
           attempt += 1
           continue
         }
@@ -226,7 +231,7 @@ public struct OpenAIExecutor: LanguageModelExecutor {
     switch configuration.authMode {
     case .apiKey(let key):
       guard !key.isEmpty else {
-        throw OpenAIError.missingOrInvalidCredential
+        throw OpenAIError.missingOrInvalidCredential()
       }
       return [:]
     case .proxied:

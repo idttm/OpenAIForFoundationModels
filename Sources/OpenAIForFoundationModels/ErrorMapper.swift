@@ -117,7 +117,8 @@ enum ErrorMapper {
       return map(url, attempts: attempts)
     default:
       return OpenAIError.upstream(
-        message: OpenAIError.sanitize(error.localizedDescription)
+        message: OpenAIError.sanitize(error.localizedDescription),
+        details: OpenAIError.Details(attempts: max(1, attempts))
       )
     }
   }
@@ -142,8 +143,13 @@ enum ErrorMapper {
   static func map(_ error: APIError, attempts: Int = 1) -> any Error {
     let detail = OpenAIError.sanitize(error.message)
     let safeDetail = detail.isEmpty ? "Request failed" : detail
-    let legacy = legacyError(for: error, detail: detail, safeDetail: safeDetail)
-    var metadata = baseMetadata(error, legacy: legacy, attempts: attempts)
+    let details = self.details(of: error, attempts: attempts)
+    let legacy = legacyError(for: error, detail: detail, safeDetail: safeDetail, details: details)
+    var metadata = details.metadata
+    metadata[OpenAIErrorMetadata.underlyingError] = legacy
+    if let reason = error.metadata?["incomplete_reason"], !reason.isEmpty {
+      metadata[OpenAIErrorMetadata.incompleteReason] = reason
+    }
 
     switch error.kind {
     case .rateLimit:
@@ -201,79 +207,77 @@ enum ErrorMapper {
 
   // MARK: - Private
 
+  /// What OpenAI reported: never headers or keys.
+  private static func details(of error: APIError, attempts: Int) -> OpenAIError.Details {
+    OpenAIError.Details(
+      statusCode: error.statusCode,
+      code: nonEmpty(error.code),
+      type: nonEmpty(error.type),
+      param: nonEmpty(error.param),
+      requestID: nonEmpty(error.requestID),
+      responseID: nonEmpty(error.metadata?["response_id"]),
+      attempts: max(1, attempts),
+      usage: error.usage.map(EventTranslator.usage(of:)),
+      cost: error.cost
+    )
+  }
+
+  private static func nonEmpty(_ value: String?) -> String? {
+    guard let value, !value.isEmpty else { return nil }
+    return value
+  }
+
   /// The `OpenAIError` a failure maps to when it is not a Foundation Models
   /// case (and the value carried in a mapped error's metadata when it is).
   private static func legacyError(
     for error: APIError,
     detail: String,
-    safeDetail: String
+    safeDetail: String,
+    details: OpenAIError.Details
   ) -> OpenAIError {
     let status = error.statusCode ?? 0
     switch error.kind {
     case .authentication:
-      return .missingOrInvalidCredential
+      return .missingOrInvalidCredential(details: details)
     case .insufficientCredits, .paymentRequired:
-      return .insufficientCredits
+      return .insufficientCredits(details: details)
     case .notFound:
-      return .notFound(message: detail)
+      return .notFound(message: detail, details: details)
     case .permission:
-      return .permission(message: detail)
+      return .permission(message: detail, details: details)
     case .refusal:
       let text = detail.trimmingCharacters(in: .whitespacesAndNewlines)
-      return .refusal(message: text.isEmpty ? "The model refused the request." : text)
+      return .refusal(
+        message: text.isEmpty ? "The model refused the request." : text,
+        details: details
+      )
     case .incomplete, .contentFilter:
       let reason = (error.metadata?["incomplete_reason"] ?? error.metadata?["reason"] ?? "")
         .trimmingCharacters(in: .whitespacesAndNewlines)
       if error.kind == .incomplete || !reason.isEmpty {
-        return .incomplete(reason: reason.isEmpty ? "unknown" : OpenAIError.sanitize(reason))
+        return .incomplete(
+          reason: reason.isEmpty ? "unknown" : OpenAIError.sanitize(reason),
+          details: details
+        )
       }
-      return generic(detail: safeDetail, status: status)
+      return generic(detail: safeDetail, status: status, details: details)
     case .invalidRequest, .rateLimit, .contextLength, .timeout, .api, .server, .other:
-      return generic(detail: safeDetail, status: status)
+      return generic(detail: safeDetail, status: status, details: details)
     }
   }
 
-  private static func generic(detail: String, status: Int) -> OpenAIError {
+  private static func generic(
+    detail: String,
+    status: Int,
+    details: OpenAIError.Details
+  ) -> OpenAIError {
     if isEmptyStreamMessage(detail.lowercased()) {
-      return .emptyStream
+      return .emptyStream(details: details)
     }
     if status > 0 {
-      return .http(status: status, message: detail)
+      return .http(status: status, message: detail, details: details)
     }
-    return .upstream(message: detail)
-  }
-
-  private static func baseMetadata(
-    _ error: APIError,
-    legacy: OpenAIError,
-    attempts: Int
-  ) -> [String: any Sendable] {
-    var metadata: [String: any Sendable] = [
-      OpenAIErrorMetadata.underlyingError: legacy,
-      OpenAIErrorMetadata.attempts: max(1, attempts),
-    ]
-    if let status = error.statusCode {
-      metadata[OpenAIErrorMetadata.statusCode] = status
-    }
-    if let code = error.code, !code.isEmpty {
-      metadata[OpenAIErrorMetadata.errorCode] = code
-    }
-    if let type = error.type, !type.isEmpty {
-      metadata[OpenAIErrorMetadata.errorType] = type
-    }
-    if let param = error.param, !param.isEmpty {
-      metadata[OpenAIErrorMetadata.param] = param
-    }
-    if let requestID = error.requestID, !requestID.isEmpty {
-      metadata[OpenAIErrorMetadata.requestID] = requestID
-    }
-    if let responseID = error.metadata?["response_id"], !responseID.isEmpty {
-      metadata[OpenAIErrorMetadata.responseID] = responseID
-    }
-    if let reason = error.metadata?["incomplete_reason"], !reason.isEmpty {
-      metadata[OpenAIErrorMetadata.incompleteReason] = reason
-    }
-    return metadata
+    return .upstream(message: detail, details: details)
   }
 
   /// A prompt OpenAI flagged under its usage policies (`invalid_prompt`).
@@ -284,24 +288,19 @@ enum ErrorMapper {
   }
 
   private static func map(_ error: URLError, attempts: Int) -> any Error {
+    let detail = OpenAIError.sanitize(error.localizedDescription)
+    let details = OpenAIError.Details(attempts: max(1, attempts))
     switch error.code {
     case .timedOut:
-      let detail = OpenAIError.sanitize(error.localizedDescription)
-      return LanguageModelError.timeout(
-        .init(
-          debugDescription: detail,
-          metadata: [
-            OpenAIErrorMetadata.underlyingError: OpenAIError.upstream(message: detail),
-            OpenAIErrorMetadata.attempts: max(1, attempts),
-          ]
-        )
+      var metadata = details.metadata
+      metadata[OpenAIErrorMetadata.underlyingError] = OpenAIError.upstream(
+        message: detail, details: details
       )
+      return LanguageModelError.timeout(.init(debugDescription: detail, metadata: metadata))
     case .cancelled:
       return CancellationError()
     default:
-      return OpenAIError.upstream(
-        message: OpenAIError.sanitize(error.localizedDescription)
-      )
+      return OpenAIError.upstream(message: detail, details: details)
     }
   }
 

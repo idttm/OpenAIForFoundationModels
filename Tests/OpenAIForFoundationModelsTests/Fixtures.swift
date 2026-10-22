@@ -257,15 +257,31 @@ enum Fixture {
     .toolOutput(Transcript.ToolOutput(id: id, toolName: name, segments: [text(value)]))
   }
 
-  static func reasoning(_ items: [ReplayableReasoning]) throws -> Transcript.Entry {
-    let data = try JSONEncoder().encode(items)
-    let content = try GeneratedContent(json: String(decoding: data, as: UTF8.self))
-    return .reasoning(
-      Transcript.Reasoning(
-        metadata: [EventTranslator.reasoningItemsMetadataKey: content],
-        segments: []
-      )
-    )
+  /// A reasoning entry holding a stored step record.
+  static func reasoning(
+    _ items: [ReplayableStep.Item],
+    omitsHostedItems: Bool = false
+  ) throws -> Transcript.Entry {
+    let record = ReplayableStep(items: items, omitsHostedItems: omitsHostedItems)
+    let metadata = try #require(record.metadata())
+    return .reasoning(Transcript.Reasoning(metadata: metadata, segments: []))
+  }
+
+  /// A stored reasoning item.
+  static func rs(
+    _ id: String,
+    encrypted: String? = "enc",
+    model: String = "gpt-6-luna"
+  ) -> ReplayableStep.Item {
+    .reasoning(item: ReplayableReasoning(id: id, encryptedContent: encrypted, summary: [], model: model))
+  }
+
+  /// The reasoning records of a transcript.
+  static func steps(in transcript: Transcript) -> [ReplayableStep] {
+    transcript.compactMap { entry in
+      if case .reasoning(let reasoning) = entry { return ReplayableStep.decode(from: reasoning) }
+      return nil
+    }
   }
 
   static func toolDefinition(_ name: String) throws -> Transcript.ToolDefinition {

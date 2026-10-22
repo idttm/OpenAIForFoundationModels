@@ -6,13 +6,15 @@ import OpenAIAPI
 /// per-step policy, a host price for usage, and reasoning summaries.
 ///
 /// ```swift
+/// // Created once and reused: policies and prices are equal only by
+/// // identity, so a new value per call would mean a new executor per call.
+/// let pricing = OpenAIPricing { model, usage in myPrices.cost(model, usage) }
+/// let options = OpenAIRequestOptions(stepPolicy: policy, pricing: pricing)
+///
 /// let model = OpenAILanguageModel(
 ///   name: "gpt-6-luna",
 ///   auth: .apiKey(key),
-///   requestOptions: .init(
-///     stepPolicy: policy,
-///     pricing: OpenAIPricing { model, usage in myPrices.cost(model, usage) }
-///   )
+///   requestOptions: options
 /// )
 /// // One conversation reuses OpenAI's prompt cache:
 /// try await session.respond(

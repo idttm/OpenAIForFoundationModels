@@ -40,6 +40,11 @@ package struct APIError: Error, Sendable, Hashable, Codable {
   package var retryAfterSeconds: Double?
   /// When the limit resets: from `retry-after(-ms)` or `x-ratelimit-reset-*`.
   package var resetDate: Date?
+  /// Tokens the failed response still used (`response.incomplete`, a
+  /// refusal in `response.completed`, `response.failed`).
+  package var usage: ResponseUsage?
+  /// The host's price for ``usage``, set by the bridge before it throws.
+  package var cost: Double?
 
   package init(
     kind: Kind,

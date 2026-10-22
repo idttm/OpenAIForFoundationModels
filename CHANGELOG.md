@@ -26,20 +26,34 @@ reach the session, and failures are Foundation Models errors.
   `attempts(from:)`.
 - `OpenAIRetryPolicy`: retries of 429 (honouring `retry-after-ms`,
   `retry-after` and `x-ratelimit-reset-*`), 408, 500, 502, 503, 504 and lost
-  connections, only while nothing has reached the session.
+  connections, only while no content has reached the session. A connection
+  lost after `response.created`, while the model reasons silently or runs a
+  hosted search, is retried, and OpenAI may bill the abandoned attempt; the
+  step's `OpenAIUsageMetadata.attempts` shows it.
 - `OpenAIErrorMetadata` and `LanguageModelError.openAIError`,
   `.openAIStatusCode`, `.openAIMetadata`: status, `code`, `type`, `param`,
   `x-request-id`, response id and attempts on every mapped error.
 - `OpenAIHTTPTransport`, `OpenAITransportHandle` and the `transport:`
   parameter (also on `OpenAIModelCatalog`); `@_spi(Testing)
   ScriptedOpenAITransport` for host tests.
-- Reasoning replay: each step's reasoning items (`id`, `encrypted_content`,
-  summary) are stored on the transcript and sent back before that step's
-  function calls; `include: ["reasoning.encrypted_content"]` with
-  `store: false`.
-- One correction of rejected reasoning settings: an unsupported effort is
-  resent as the nearest effort OpenAI lists; a rejected summary, `include` or
-  reasoning parameter is dropped.
+- Reasoning replay: each step's Responses output items (reasoning `id`,
+  `encrypted_content` and summary, preamble message and call ids, the model
+  id) are stored on the transcript; within the turn, a tool round goes back
+  in OpenAI's order to the same model; `include:
+  ["reasoning.encrypted_content"]` with `store: false`.
+- Corrections of rejected reasoning settings, at most two different ones
+  per request: an unsupported effort is resent as the nearest effort OpenAI
+  lists; a rejected summary is dropped; a model without encrypted reasoning
+  or reasoning is resent without `include` and `reasoning`; a rejected
+  replayed item is resent without reasoning items and item ids. The executor
+  remembers what the model rejected, so later steps leave it out.
+- `OpenAIError.Details` on every `OpenAIError` case that comes from a
+  request (`error.details`, `error.metadata`): status, `code`, `type`,
+  `param`, `x-request-id`, response id, attempts, and the tokens and cost of
+  an incomplete response.
+- `OpenAITransportHandle` is itself an `OpenAIHTTPTransport`: passed as
+  `transport:` it is used as is, so model values built with one handle share
+  one executor.
 
 ### Changed
 
@@ -53,6 +67,14 @@ reach the session, and failures are Foundation Models errors.
   `LanguageModelError.refusal`; content-filter stops throw
   `.guardrailViolation`; 408 and 504 throw `.timeout`. The 0.1.0 value is in
   `error.openAIError`.
+- **Breaking, the public error shape:** every `OpenAIError` case that comes
+  from a request gains a defaulted last associated value, `details:
+  OpenAIError.Details`. `catch OpenAIError.insufficientCredits` and
+  `case .insufficientCredits:` still match; bindings take one more element
+  (`case .http(let status, let message, _)`), values are built with
+  parentheses (`.insufficientCredits()`), and `==` ignores the details.
+  Chosen over a wrapper error so that existing `catch OpenAIError.x` clauses
+  keep matching instead of silently missing.
 - **Breaking:** `reasoning.summary` is no longer sent unless
   `OpenAIRequestOptions.reasoningSummary` is set (OpenAI requires a verified
   organization for summaries).
@@ -86,6 +108,19 @@ reach the session, and failures are Foundation Models errors.
   instead of being announced under the item id with an empty name.
 - The no-delta text fallback reads only `message` output, never reasoning
   text.
+- A refused or incomplete response reports its usage (and the host's price
+  for it) once before the error, and the error carries the tokens and cost;
+  `response.refusal.done` waits for `response.completed`, which carries the
+  usage.
+- Replayed reasoning never carries a broken or foreign dependency: only
+  items of the same model id and the current turn go back, a round with a
+  trimmed call or an unrecorded hosted-tool item goes back without its
+  reasoning and item ids, and items keep OpenAI's order instead of all
+  reasoning first.
+- A model that rejects encrypted reasoning is resent without `reasoning`
+  too, not only without `include`.
+- `tools: .none` no longer converts or capability-gates the tools it does
+  not send.
 - watchOS: the bridge no longer imports Core Image, which watchOS lacks.
 
 ### Not in this release
@@ -100,21 +135,28 @@ reach the session, and failures are Foundation Models errors.
   `authMode`, the no-op `authenticateIfNeeded` / `prewarm`, and CI that builds
   the bridge on Xcode 27 (item 12).
 - No live OpenAI request was made for this release: OpenAI's acceptance of
-  replayed reasoning items with their `fc_` ids and of `allowed_tools` with
-  GPT-6 models is unverified.
+  replayed reasoning items with their `fc_` / `msg_` ids, of an assistant
+  message in its output form, and of `allowed_tools` with GPT-6 models is
+  unverified; a rejection is resent once without the replayed items.
+- A step with more than one assistant message item is sent back without its
+  reasoning (the transcript keeps one response entry per step).
 
 ### Verification
 
-- Xcode 27.1 RC (27A9275), macOS 27 host: `swift test` green — 110 tests in
-  17 suites (bridge) and 29 tests in 6 suites (API), all offline through the
-  scripted transport and real `LanguageModelSession`s. New suites cover a
-  GPT-6 id end to end, pairing repair, usage and pricing per step, every
-  step-policy field including `allowed_tools`, metadata keys, each error
-  mapping, the reasoning round trip with `encrypted_content`, and the retry
-  rules (before the first byte only, never after a delta, never on cancel).
+- Xcode 27.1 RC (27A9275), macOS 27 host: `swift test` green — 128 tests in
+  18 suites (bridge) and 29 tests in 6 suites (API), all offline through the
+  scripted transport and real `LanguageModelSession`s. Suites cover a GPT-6
+  id end to end, pairing repair, usage and pricing per step (and on refused
+  or incomplete responses), every step-policy field including
+  `allowed_tools` and `.none`, metadata keys, each error mapping and the
+  `OpenAIError` details, the reasoning round trip and its replay rules
+  (order, model id, turn, trimmed calls, hosted tools), the reasoning
+  corrections and their memory, executor identity, and the retry rules
+  (before any content only, never after a delta, never on cancel).
 - `swift build -c release`: clean, no warnings.
 - `xcodebuild -scheme OpenAIForFoundationModels -destination
-  'generic/platform=watchOS' build`: succeeded (arm64-apple-watchos27.0).
+  'generic/platform=watchOS' build`: succeeded (arm64-apple-watchos27.0),
+  before the review fixes.
 - The iOS demo app was not rebuilt.
 
 ## 0.1.0 — 2026-09-19

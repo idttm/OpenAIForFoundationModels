@@ -31,7 +31,18 @@ public protocol OpenAIHTTPTransport: Sendable {
 /// value; this handle gives it an identity. Two handles are equal only when
 /// they were created by the same `init`, so every model value that shares a
 /// handle shares one executor, and a new handle gets a new executor.
-public struct OpenAITransportHandle: Hashable, Sendable {
+///
+/// Passing a transport to `OpenAILanguageModel(…, transport:)` wraps it in a
+/// new handle. To build several model values on one executor, create the
+/// handle once and pass the handle itself; it is used as is:
+///
+/// ```swift
+/// let transport = OpenAITransportHandle(MyTransport())
+/// let fast = OpenAILanguageModel(name: "gpt-6-luna", auth: auth, transport: transport)
+/// let again = OpenAILanguageModel(name: "gpt-6-luna", auth: auth, transport: transport)
+/// // fast and again share one executor.
+/// ```
+public struct OpenAITransportHandle: Hashable, Sendable, OpenAIHTTPTransport {
   private let identity: UUID
   /// The wrapped transport.
   public let transport: any OpenAIHTTPTransport
@@ -41,12 +52,29 @@ public struct OpenAITransportHandle: Hashable, Sendable {
     self.transport = transport
   }
 
+  /// `transport` itself when it is already a handle, else a new handle.
+  static func reusing(_ transport: any OpenAIHTTPTransport) -> OpenAITransportHandle {
+    (transport as? OpenAITransportHandle) ?? OpenAITransportHandle(transport)
+  }
+
   public static func == (lhs: OpenAITransportHandle, rhs: OpenAITransportHandle) -> Bool {
     lhs.identity == rhs.identity
   }
 
   public func hash(into hasher: inout Hasher) {
     hasher.combine(identity)
+  }
+
+  // MARK: OpenAIHTTPTransport (forwards to the wrapped transport)
+
+  public func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+    try await transport.data(for: request)
+  }
+
+  public func bytes(
+    for request: URLRequest
+  ) async throws -> (AsyncThrowingStream<UInt8, Error>, URLResponse) {
+    try await transport.bytes(for: request)
   }
 }
 

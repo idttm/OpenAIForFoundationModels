@@ -134,6 +134,94 @@ import Testing
     })
   }
 
+  // MARK: - Terminal failures still used tokens
+
+  private func failure(
+    _ reply: ScriptedOpenAITransport.Reply
+  ) async -> (any Error)? {
+    let models = Recorder<String>()
+    let transport = ScriptedOpenAITransport(replies: [reply])
+    let session = LanguageModelSession(
+      model: Fixture.model(
+        transport: transport,
+        options: OpenAIRequestOptions(retry: .disabled, pricing: pricing(models: models))
+      )
+    )
+    do {
+      _ = try await session.respond(to: "Hello")
+      return nil
+    } catch {
+      return error
+    }
+  }
+
+  @Test func aRefusalReportsTheTokensAndCostItUsed() async throws {
+    let error = await failure(
+      .sse([
+        #"{"type":"response.created","response":{"id":"resp_r","model":"gpt-6-luna"}}"#,
+        #"{"type":"response.refusal.done","response_id":"resp_r","refusal":"No."}"#,
+        #"{"type":"response.completed","response":{"id":"resp_r","status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"No."}]}],"usage":\#(Fixture.usage(input: 9, output: 4))}}"#,
+      ])
+    )
+    let refusal = try #require(error as? LanguageModelError)
+    guard case .refusal = refusal else {
+      Issue.record("expected refusal, got \(refusal)")
+      return
+    }
+    #expect(refusal.openAIMetadata[OpenAIUsageMetadata.inputTokens] as? Int == 9)
+    #expect(refusal.openAIMetadata[OpenAIUsageMetadata.outputTokens] as? Int == 4)
+    #expect(refusal.openAIMetadata[OpenAIUsageMetadata.cost] as? Double == 3.25)
+  }
+
+  @Test func anIncompleteResponseReportsTheTokensAndCostItUsed() async throws {
+    let error = await failure(
+      .sse([
+        #"{"type":"response.created","response":{"id":"resp_i","model":"gpt-6-luna"}}"#,
+        #"{"type":"response.output_text.delta","delta":"A long ans"}"#,
+        #"{"type":"response.incomplete","response":{"id":"resp_i","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":\#(Fixture.usage(input: 20, output: 100, reasoning: 60))}}"#,
+      ])
+    )
+    let incomplete = try #require(error as? OpenAIError)
+    #expect(incomplete == .incomplete(reason: "max_output_tokens"))
+    #expect(incomplete.details?.usage == OpenAIUsage(inputTokens: 20, outputTokens: 100, reasoningTokens: 60))
+    #expect(incomplete.details?.cost == 30)
+    #expect(incomplete.details?.responseID == "resp_i")
+
+    let filtered = await failure(
+      .sse([
+        #"{"type":"response.incomplete","response":{"id":"resp_f","status":"incomplete","incomplete_details":{"reason":"content_filter"},"usage":\#(Fixture.usage(input: 8, output: 0))}}"#
+      ])
+    )
+    let guardrail = try #require(filtered as? LanguageModelError)
+    #expect(guardrail.openAIMetadata[OpenAIUsageMetadata.inputTokens] as? Int == 8)
+    #expect(guardrail.openAIMetadata[OpenAIUsageMetadata.cost] as? Double == 2)
+  }
+
+  /// Event level: the failed step's usage is sent once, before the error.
+  @Test func aFailedStepSendsItsUsageOnceBeforeThrowing() async throws {
+    let payloads = [
+      #"{"type":"response.output_text.delta","delta":"Partial"}"#,
+      #"{"type":"response.incomplete","response":{"id":"resp_e","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":\#(Fixture.usage(input: 5, output: 7))}}"#,
+    ]
+    let body = Data(payloads.map { "data: \($0)\n\n" }.joined().utf8)
+    let recorder = EventRecorder()
+    var thrown: APIError?
+    do {
+      try await EventTranslator(responseEntryID: "response", requestedModel: "gpt-6-luna")
+        .translate(SSEParser.events(from: Self.bytes(body)), into: recorder)
+    } catch let error as APIError {
+      thrown = error
+    }
+    #expect(thrown?.kind == .incomplete)
+    let usages = await recorder.events.filter {
+      if case .responseUsage = $0 { return true }
+      return false
+    }
+    #expect(usages.count == 1)
+    guard case .responseUsage("response", let usage) = usages.first else { return }
+    #expect(usage.inputTokens == 5 && usage.outputTokens == 7)
+  }
+
   static func bytes(_ data: Data) -> AsyncThrowingStream<UInt8, Error> {
     AsyncThrowingStream { continuation in
       for byte in data { continuation.yield(byte) }
