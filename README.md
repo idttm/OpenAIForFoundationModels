@@ -26,11 +26,19 @@ trademarks of their respective owners.
 - `OpenAIAPI`: dependency-injectable Responses API and Models client
 - `OpenAIForFoundationModels`: `LanguageModel` and `LanguageModelExecutor`
 - Semantic SSE parsing for Responses events
-- Transcript mapping for developer, user, assistant, and function-call items
+- Transcript mapping for developer, user, assistant, reasoning and
+  function-call items, with orphan calls and outputs repaired before sending
 - Strict function tools and Structured Outputs
-- Reasoning effort, image input, web search, usage, and response metadata
-- Refusal and incomplete-response mapping with cumulative response metadata
-- Actor-isolated model catalog with conservative capability inference
+- Reasoning effort per model and per request, reasoning items replayed with
+  their tool calls, image input, and OpenAI-hosted web search
+- Token usage on `session.usage` for every step, and an optional host price
+  for per-step and per-turn cost
+- A per-step policy (tools, `tool_choice`, `parallel_tool_calls`, a one-off
+  instruction) and per-request options through `metadata:`
+- Retries before the first byte, and Foundation Models errors
+  (`LanguageModelError`) with OpenAI's details in their metadata
+- A public HTTP transport hook and a scripted transport for host tests
+- Actor-isolated model catalog; ids newer than the family table still work
 - API-key endpoint allow-listing and sanitized relay headers
 - SwiftUI + SwiftData iOS demo with persistent local conversations
 - Offline Swift Testing coverage; no test requires an API key
@@ -58,7 +66,7 @@ For a published release:
 dependencies: [
   .package(
     url: "https://github.com/idttm/OpenAIForFoundationModels.git",
-    from: "0.1.0"
+    from: "0.2.0"
   )
 ]
 ```
@@ -73,7 +81,7 @@ import FoundationModels
 import OpenAIForFoundationModels
 
 let model = OpenAILanguageModel(
-  name: "gpt-5-mini",
+  name: "gpt-6-luna",
   auth: .apiKey(apiKey),
   reasoning: .effort(.medium)
 )
@@ -128,16 +136,22 @@ let result = try await session.respond(
 
 ## Model catalog
 
-OpenAI’s Models endpoint provides identity and ownership, not a full
-capability matrix. The catalog therefore applies conservative family-level
-inference and lets callers provide an explicit `OpenAIModel.Capabilities` for a
-custom deployment.
+OpenAI’s Models endpoint provides identity and ownership, not a capability
+matrix. Capabilities therefore come from the model id:
+
+- a documented family (`gpt-6*`, `gpt-5*`, `gpt-4.1*`, `gpt-4o*`, `gpt-4`,
+  `o1`/`o3`/`o4*`) gets that family’s capabilities and reasoning efforts;
+- an id for a non-chat surface (embeddings, audio, images, moderation,
+  realtime, …) gets none;
+- any other id gets `OpenAIModel.Capabilities.permissiveUnknown`: tools,
+  structured output, images, reasoning and web search are sent and OpenAI
+  decides, so a model newer than the table works without a package update.
 
 ```swift
 let catalog = try OpenAIModelCatalog(auth: .apiKey(apiKey))
 let models = try await catalog.refresh()
 let reasoningModels = await catalog.models(for: .reasoning)
-let selected = try await catalog.resolve(id: "gpt-5-mini")
+let selected = try await catalog.resolve(id: "gpt-6-luna")
 
 let model = OpenAILanguageModel(
   catalogModel: selected,
@@ -145,8 +159,155 @@ let model = OpenAILanguageModel(
 )
 ```
 
-`strictCapabilities` defaults to `true`, so unsupported tools, vision, or
-guided generation fail before the request is sent.
+`catalogModel:` uses the model’s suggested effort as a default that a
+`ContextOptions.reasoningLevel` hint or a request’s effort still overrides.
+
+`strictCapabilities` defaults to `true`: a request that needs a capability
+the model’s capabilities lack (tools, images, structured output, or a fixed
+`reasoning:`) throws `LanguageModelError.unsupportedCapability` before
+anything is sent. A framework reasoning hint on a model without reasoning is
+dropped, never thrown. Pass an `OpenAIModel` with explicit `capabilities:` for
+a custom deployment.
+
+## Per-request options
+
+Values that change per conversation or per turn go in the `metadata:` of
+`respond` / `streamResponse`, so every conversation shares one executor (and
+one `URLSession`):
+
+```swift
+let response = try await session.respond(
+  to: prompt,
+  metadata: [
+    OpenAIRequestMetadata.promptCacheKey: conversationID,    // prompt_cache_key
+    OpenAIRequestMetadata.safetyIdentifier: hashedUserID,    // safety_identifier
+    OpenAIRequestMetadata.reasoningEffort: "low",            // reasoning.effort
+  ]
+)
+```
+
+A request effort wins over the model’s `reasoning:` and over a
+`reasoningLevel` hint, and is clamped to the efforts the model takes
+(`gpt-6-astra`, for example, takes no `none`). If OpenAI still rejects a
+reasoning setting (an effort, a summary for an unverified organization, or
+encrypted reasoning on a model without reasoning), the request is sent once
+more with the setting corrected from OpenAI’s error.
+
+Reasoning summaries are opt-in: `OpenAIRequestOptions(reasoningSummary: .auto)`.
+
+## Per-step policy
+
+Foundation Models sends one request per step of a turn (each tool round and
+the answer). An `OpenAIStepPolicy` shapes each one:
+
+```swift
+let policy = OpenAIStepPolicy { step in
+  // Until the turn's first tool call, a tool must be called.
+  if step.toolCalls.isEmpty { return OpenAIStepDecision(toolChoice: .required) }
+  // After a read, only the read tools stay callable.
+  if step.toolCalls.contains(where: { $0.name.hasPrefix("read_") }) {
+    return OpenAIStepDecision(tools: .only(step.enabledToolNames.filter { $0.hasPrefix("read_") }))
+  }
+  // Past six steps, answer without tools.
+  if step.stepIndex >= 6 {
+    return OpenAIStepDecision(tools: .none, instruction: "Answer now.")
+  }
+  return .default
+}
+let model = OpenAILanguageModel(
+  name: "gpt-6-luna",
+  auth: .apiKey(apiKey),
+  requestOptions: OpenAIRequestOptions(stepPolicy: policy)
+)
+```
+
+- `.only(names)` keeps every enabled tool in `tools` (so OpenAI’s prompt
+  cache keeps its prefix) and restricts calls with
+  `tool_choice: {"type": "allowed_tools", "mode": "auto" | "required", "tools": […]}`;
+  built-in web search stays callable. `.none` sends no tools at all.
+- `toolChoice`: `.fromGenerationOptions`, `.auto`, `.required`, `.none`, or
+  `.function(name)`.
+- `parallelToolCalls` (default `true`, as in 0.1.0) and a one-off
+  `instruction`, sent as a final developer message and never stored in the
+  transcript.
+
+The policy runs once per request, before sending; a retry reuses its
+decision. Create **one** policy and reuse it: policies are equal only by
+identity and are part of the executor configuration, so a new policy per turn
+means a new executor per turn. Keep per-turn state in your own store, keyed
+by a value you pass in `metadata:`; the policy reads it from
+`step.metadata`.
+
+## Usage and cost
+
+Every step reports OpenAI’s token counts once (input, cached input, output,
+reasoning), so `session.usage` sums every tool round. OpenAI reports tokens,
+not money; give the model a price to get cost:
+
+```swift
+let pricing = OpenAIPricing { model, usage in
+  guard let price = prices[model] else { return nil }
+  let fresh = usage.inputTokens - usage.cachedInputTokens
+  return (Double(fresh) * price.input + Double(usage.cachedInputTokens) * price.cached
+    + Double(usage.outputTokens) * price.output) / 1_000_000
+}
+let model = OpenAILanguageModel(
+  name: "gpt-6-luna",
+  auth: .apiKey(apiKey),
+  requestOptions: OpenAIRequestOptions(pricing: pricing)
+)
+
+let response = try await session.respond(to: "…")
+let turn = OpenAIUsageMetadata.costOfTurn(from: response.usage)   // all tool rounds
+let spent = OpenAIUsageMetadata.totalCost(in: session.transcript) // the session
+```
+
+Each step’s cost is `OpenAIUsageMetadata.cost` on its usage and transcript
+entry; the last step of a turn also carries `OpenAIUsageMetadata.turnCost`.
+
+## Errors and retries
+
+Failures are Foundation Models errors where the SDK has a case:
+
+| OpenAI | Thrown |
+|---|---|
+| 429 rate limit | `LanguageModelError.rateLimited` with `resetDate` from `retry-after-ms`, `retry-after` or `x-ratelimit-reset-*` |
+| 408, 504, timeouts | `LanguageModelError.timeout` |
+| context window exceeded | `LanguageModelError.contextSizeExceeded`, with the sizes when OpenAI states them |
+| refusal | `LanguageModelError.refusal` |
+| `content_filter`, flagged prompt | `LanguageModelError.guardrailViolation` |
+| capability gate | `LanguageModelError.unsupportedCapability` |
+| 401 | `OpenAIError.missingOrInvalidCredential` |
+| `insufficient_quota` (a 429), 402 | `OpenAIError.insufficientCredits` (not a rate limit) |
+| other HTTP, network, incomplete | `OpenAIError` |
+
+Every `LanguageModelError` carries OpenAI’s details: status, `code`, `type`,
+`param`, `x-request-id`, the response id and the attempt count
+(`OpenAIErrorMetadata`; `error.openAIStatusCode`, `error.openAIMetadata`).
+
+Rate limits, 408, 500, 502, 503, 504 and lost connections are retried while
+nothing has reached the session yet (two retries by default, honouring the
+server’s wait); never after the first delta and never on cancellation.
+`OpenAIRequestOptions(retry: .disabled)` turns this off.
+
+## Testing with a scripted transport
+
+`transport:` takes any `OpenAIHTTPTransport`. The scripted one replays
+Responses streams and records every request body:
+
+```swift
+@_spi(Testing) import OpenAIForFoundationModels
+
+let transport = ScriptedOpenAITransport(replies: [
+  .sse([
+    #"{"type":"response.output_text.delta","delta":"Hello"}"#,
+    #"{"type":"response.completed","response":{"id":"resp_1","status":"completed"}}"#,
+  ]),
+])
+let model = OpenAILanguageModel(name: "gpt-6-luna", auth: .apiKey("test"), transport: transport)
+_ = try await LanguageModelSession(model: model).respond(to: "Hi")
+let body = try await transport.requestJSON(at: 0)
+```
 
 ## Authentication and privacy
 

@@ -25,10 +25,24 @@ SSE framing.
 - Foundation Models tool schemas become strict Responses function tools.
 - `GenerationSchema` becomes Responses `text.format`.
 - Attachments become PNG data URLs when vision is supported.
-- `EventTranslator` emits metadata, text, reasoning, and tool arguments. OpenAI
-  token usage is preserved as `openai.usage.*` response metadata so the bridge
-  remains compatible across Foundation Models runtime builds.
-- `ErrorMapper` ensures package-internal wire errors never escape publicly.
+- `OpenAIStepPolicy` decides, once per request, the callable tools
+  (`allowed_tools`), `tool_choice`, `parallel_tool_calls` and a one-off
+  instruction; `OpenAIRequestMetadata` keys carry per-request values.
+- The request builder repairs tool-call pairing (orphan calls, orphan
+  outputs, repeated `call_id`s) and sends a step's reasoning items back
+  before its function calls.
+- `EventTranslator` emits text, reasoning and tool arguments, stores each
+  step's reasoning items (`id`, `encrypted_content`, summary) on the
+  transcript, and ends each step with one `updateUsage` on the step's entry
+  (the tool-calls entry for a tool round, so no empty response entry is
+  created), with the host price from `OpenAIPricing` when one is set. The
+  27.1 SDK exports `updateUsage`; 0.1.0's metadata-only workaround is gone,
+  though the `openai.usage.*` keys stay on the entry metadata.
+- The executor retries per `OpenAIRetryPolicy` while nothing reached the
+  session, and corrects a rejected reasoning setting once.
+- `ErrorMapper` throws `LanguageModelError` wherever the SDK has a case, with
+  OpenAI's details in its metadata, and never lets package-internal wire
+  errors escape.
 
 ## Conversation state
 

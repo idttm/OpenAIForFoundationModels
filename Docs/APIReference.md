@@ -16,12 +16,39 @@ OpenAILanguageModel(
   safetyIdentifier: String? = nil,
   promptCacheKey: String? = nil,
   baseURL: URL = OpenAILanguageModel.defaultBaseURL,
-  timeout: TimeInterval = 120
+  timeout: TimeInterval = 120,
+  transport: (any OpenAIHTTPTransport)? = nil,
+  requestOptions: OpenAIRequestOptions = .default
 )
 ```
 
 There are convenience initializers for a model ID string and a catalog-backed
-model.
+model (`catalogModel:`, whose suggested effort is a default a request can
+override).
+
+## `OpenAIRequestOptions`
+
+- `retry: OpenAIRetryPolicy` — retries before the first byte (`.default`:
+  two; `.disabled`).
+- `stepPolicy: OpenAIStepPolicy?` — per-request tools, `tool_choice`,
+  `parallel_tool_calls` and instruction (`OpenAIStepContext` →
+  `OpenAIStepDecision`).
+- `pricing: OpenAIPricing?` — `(model, OpenAIUsage) -> Double?`; cost per step
+  and per turn in `OpenAIUsageMetadata`.
+- `reasoningSummary: OpenAIReasoning.Summary?` — `reasoning.summary`, opt-in.
+
+## `OpenAIRequestMetadata`
+
+Keys for the `metadata:` of `respond` / `streamResponse`:
+`promptCacheKey` (`prompt_cache_key`), `safetyIdentifier`
+(`safety_identifier`), `reasoningEffort` (`reasoning.effort`).
+
+## `OpenAIHTTPTransport`
+
+The HTTP seam (`data(for:)`, `bytes(for:)`), carried in the executor
+configuration as an identity-hashed `OpenAITransportHandle`.
+`@_spi(Testing) ScriptedOpenAITransport` replays scripted replies and records
+request bodies.
 
 ## `AuthMode`
 
@@ -70,23 +97,30 @@ hint. Unsupported efforts clamp to the nearest advertised effort.
 `.webSearch` adds the OpenAI-hosted `web_search` tool. Foundation Models `Tool`
 values remain client-side function tools.
 
-## `OpenAIError`
+## Errors
 
-Public bridge errors cover credentials, quota, unsupported capabilities,
-endpoint policy, HTTP failures, empty streams, missing resources, permissions,
-refusals, incomplete responses, and sanitized upstream failures. Refusal
-terminal events map to `OpenAIError.refusal(message:)`; incomplete responses
-preserve `incomplete_details.reason` through `OpenAIError.incomplete(reason:)`.
-Rate limits, timeouts, and context-size failures map to the corresponding
-`LanguageModelError`.
+Failures are `LanguageModelError` wherever the SDK has a case: rate limits
+(`.rateLimited` with `resetDate`), timeouts (408, 504), context overflow
+(`.contextSizeExceeded` with OpenAI's stated sizes), refusals (`.refusal`),
+content filtering and flagged prompts (`.guardrailViolation`), and capability
+gates (`.unsupportedCapability`). Each carries `OpenAIErrorMetadata` values:
+status, `code`, `type`, `param`, `x-request-id`, the response id, the attempt
+count, and the corresponding `OpenAIError`.
+
+`OpenAIError` remains for credentials (401), quota and billing
+(`insufficient_quota`, 402 → `.insufficientCredits`), endpoint policy, other
+HTTP and network failures, empty streams and incomplete responses
+(`.incomplete(reason:)`).
 
 ## Compatibility notes
 
 Conversation state is reconstructed from the Foundation Models transcript.
-Provider-authored encrypted reasoning items are not exposed losslessly there,
-so encrypted reasoning replay and assistant-phase reasoning continuity are not
-supported. Foundation Models per-delta token counts are approximate; exact
-Responses totals are emitted as `openai.usage.*` response metadata.
+Responses reasoning items are stored on the transcript's reasoning entries
+(`id`, `encrypted_content`, summary) and sent back before the function calls
+of their step, with `include: ["reasoning.encrypted_content"]` when `store`
+is false. Foundation Models per-delta token counts are placeholders; exact
+Responses totals arrive once per step through `updateUsage` (and stay on the
+entry as `openai.usage.*` metadata).
 
 Instruction entries retain their position in the conversation. Image input
 applies its EXIF orientation, including mirrored orientations, to the encoded

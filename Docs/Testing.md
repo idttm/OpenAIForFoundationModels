@@ -52,7 +52,7 @@ Build the demo separately:
 xcodebuild \
   -project Examples/DemoApp/OpenAIDemo.xcodeproj \
   -scheme OpenAIDemo \
-  -destination 'platform=iOS Simulator,name=iPhone 17' \
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
   build
 ```
 
