@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 — unreleased
+## 0.2.0 — 2026-10-22
 
 Makes the bridge usable for agentic apps on current OpenAI models: GPT-6
 ids work, tool loops replay cleanly with their reasoning, usage and cost
@@ -157,6 +157,10 @@ reach the session, and failures are Foundation Models errors.
 - `xcodebuild -scheme OpenAIForFoundationModels -destination
   'generic/platform=watchOS' build`: succeeded (arm64-apple-watchos27.0),
   before the review fixes.
+- Live, with a real key: an app's 19-request agentic benchmark ran twice through
+  `gpt-6-luna` on this package (tool loops with connector reads, per-step
+  `allowed_tools`, reasoning replay, strict tool schemas): every request was
+  answered and none was refused by the API.
 - The iOS demo app was not rebuilt.
 
 ## 0.1.0 — 2026-09-19
