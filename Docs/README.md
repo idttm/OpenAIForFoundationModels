@@ -7,6 +7,7 @@
 - [Demo app](DemoApp.md)
 - [Security](SECURITY.md)
 - [Testing](Testing.md)
+- [Benchmarks](Benchmarks.md)
 - [Maintenance](MAINTENANCE.md)
 - [Publishing](Publishing.md)
 - [Public release checklist](PUBLIC_RELEASE_CHECKLIST.md)

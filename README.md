@@ -395,6 +395,16 @@ Save a development key in Settings or configure an HTTPS relay. The app includes
 persistent chat, live model catalog, function-tool, guided-generation, and
 Dynamic Profiles labs, architecture notes, and privacy controls.
 
+## Benchmarks
+
+On a private set of 19 multi-step agent requests in a production iOS app,
+this package on `gpt-6-luna` was in the same quality band as the app's
+hand-written Chat Completions loop (0.947 and 0.842 per run, against 0.789,
+0.947 and 0.947), answered every request, and cost more per run.
+[Docs/Benchmarks.md](Docs/Benchmarks.md) has the numbers, the caveats and
+what helped; [Examples/AgentBenchmark](Examples/AgentBenchmark) is a runnable
+stand-in with invented scenarios (`swift run AgentBenchmark --list`).
+
 ## Validate
 
 ```sh
@@ -415,6 +425,7 @@ Simulator without code signing or rewriting local project settings.
 - [Demo app](Docs/DemoApp.md)
 - [Security](Docs/SECURITY.md)
 - [Testing](Docs/Testing.md)
+- [Benchmarks](Docs/Benchmarks.md)
 - [Publishing](Docs/Publishing.md)
 - [Support](SUPPORT.md)
 - [Contributing](CONTRIBUTING.md)

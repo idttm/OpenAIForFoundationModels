@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Docs
+
+- `Docs/Benchmarks.md`: agent-benchmark results for 0.2.0 on `gpt-6-luna`
+  (pass rate per run, cost and its basis, caveats, what helped), and
+  `Examples/AgentBenchmark`, a runnable benchmark with invented scenarios,
+  synthetic tools, a per-step policy and offline smoke tests.
+
 ## 0.2.0 — 2026-10-22
 
 Makes the bridge usable for agentic apps on current OpenAI models: GPT-6
