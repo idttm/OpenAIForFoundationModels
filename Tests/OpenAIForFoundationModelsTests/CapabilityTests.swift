@@ -5,7 +5,7 @@ import Testing
 @testable import OpenAIAPI
 @_spi(Testing) @testable import OpenAIForFoundationModels
 
-/// P1-1: model ids newer than the family table, and Lumen's GPT-6 ids, get
+/// P1-1: model ids newer than the family table, and an app's GPT-6 ids, get
 /// working capabilities; framework hints never throw.
 @Suite struct CapabilityTests {
   @Generable
@@ -50,7 +50,7 @@ import Testing
     #expect(OpenAIModel(id: id).capabilities == .unknown)
   }
 
-  /// The README quick start shape with Lumen's default id, end to end:
+  /// The README quick start shape with a default model id, end to end:
   /// tools, a fixed effort and a typed answer are sent and nothing throws.
   @Test func gpt6SessionSendsToolsReasoningAndSchemaWithoutThrowing() async throws {
     let transport = ScriptedOpenAITransport(replies: [
