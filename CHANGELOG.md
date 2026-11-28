@@ -1,6 +1,34 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 — Unreleased
+
+A patch for the 27.2 SDKs: no transcript content is left out of a request
+without an error any more. No API change; with 0.2.0 code and a transcript
+without the new content, the request bodies are the same.
+
+### Fixed
+
+- A `Transcript.Entry.data` entry (new in the iOS / macOS 27.2 SDKs) was
+  dropped from the input without an error. A data entry of plain text or
+  JSON (UTF-8) is now sent as assistant text in its place, as part of the
+  model response it belongs to; any other content type throws
+  `LanguageModelError.unsupportedTranscriptContent` naming the entry. A data
+  entry is a value the model produced (`DataEntryRepresentable`), so it is
+  sent with the assistant role. A step holding one is sent plainly, without
+  its stored reasoning and item ids, since the stored record does not
+  describe that text.
+- A `Transcript.Attachment.data` attachment in a prompt is sent as text when
+  it is plain text or JSON, and throws `unsupportedTranscriptContent`
+  otherwise; before, it was dropped. (The framework still refuses data
+  attachments before they reach the model, since the package does not opt
+  into any data attachment type.)
+- A transcript entry or prompt attachment of a kind this version does not
+  know (a later SDK) throws `unsupportedTranscriptContent` instead of being
+  dropped.
+- The two compiler warnings about the unhandled `.data` cases are gone. The
+  new cases are compiled only against SDKs whose FoundationModels module is
+  2.1.14 or later (`canImport(FoundationModels, _version: 2.1.14)`, the 27.2
+  SDKs); an older SDK, which has no such cases, skips them.
 
 ### Docs
 

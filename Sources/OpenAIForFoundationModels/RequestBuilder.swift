@@ -226,6 +226,8 @@ enum RequestBuilder {
     var calls: [(call: Transcript.ToolCall, itemID: String?)] = []
     /// After the transcript's latest prompt.
     var inCurrentTurn = false
+    /// Holds a data entry's text, which no stored record describes.
+    var hasDataEntry = false
 
     var isEmpty: Bool { texts.isEmpty && records.isEmpty && calls.isEmpty }
     var text: String { texts.filter { !$0.isEmpty }.joined(separator: "\n\n") }
@@ -296,7 +298,10 @@ enum RequestBuilder {
         flush()
         items.append(
           TaggedItem(
-            item: .message(role: .user, content: try inputContent(from: prompt.segments)),
+            item: .message(
+              role: .user,
+              content: try inputContent(from: prompt.segments, entry: entry)
+            ),
             step: nil
           )
         )
@@ -334,8 +339,26 @@ enum RequestBuilder {
           )
         )
 
+      #if canImport(FoundationModels, _version: 2.1.14)
+      // `Transcript.Entry.data` exists from the 27.2 SDKs (FoundationModels
+      // 2.1.14); an older SDK compiles without this case.
+      case .data:
+        // A data entry is a value the model produced (`DataEntryRepresentable`),
+        // so its text joins the model response it belongs to, in order.
+        if let value = try dataEntryText(entry), !value.isEmpty {
+          step.inCurrentTurn = inCurrentTurn
+          step.texts.append(value)
+          step.hasDataEntry = true
+        }
+      #endif
+
       @unknown default:
-        break
+        // An entry kind this version does not know is never dropped silently:
+        // sending the conversation without it would change what the model sees.
+        throw ErrorMapper.unsupportedTranscriptContent(
+          [entry],
+          "The transcript holds an entry kind this package cannot send to OpenAI."
+        )
       }
     }
     flush()
@@ -382,6 +405,7 @@ enum RequestBuilder {
   /// - it had no hosted-tool item the transcript does not record;
   /// - every one of its calls survived pairing repair, and the record names
   ///   exactly those calls;
+  /// - it holds no data entry (the record cannot describe one);
   /// - its text matches the record (one message, or none).
   private static func replay(
     _ step: PendingStep,
@@ -389,7 +413,8 @@ enum RequestBuilder {
     modelID: String,
     storesResponses: Bool
   ) -> [ResponseInputItem]? {
-    guard step.inCurrentTurn, step.records.count == 1, let record = step.records.first,
+    guard step.inCurrentTurn, !step.hasDataEntry, step.records.count == 1,
+      let record = step.records.first,
       !record.omitsHostedItems
     else { return nil }
     let reasoning = record.reasoning

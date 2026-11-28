@@ -25,8 +25,12 @@ extension RequestBuilder {
     .joined(separator: separator)
   }
 
+  /// User input content: plain text, or parts when images are present. A
+  /// data attachment of plain text or JSON is sent as text; any other
+  /// attachment content throws `unsupportedTranscriptContent` naming `entry`.
   static func inputContent(
-    from segments: [Transcript.Segment]
+    from segments: [Transcript.Segment],
+    entry: Transcript.Entry? = nil
   ) throws -> InputContent {
     var parts: [InputContentPart] = []
     var plain = ""
@@ -54,8 +58,20 @@ extension RequestBuilder {
               detail: nil
             )
           )
+        #if canImport(FoundationModels, _version: 2.1.14)
+        // `Transcript.Attachment.data` exists from the 27.2 SDKs.
+        case .data:
+          let value = try dataAttachmentText(attachment.content, entry: entry)
+          if !value.isEmpty {
+            parts.append(.text(value))
+            plain += value
+          }
+        #endif
         @unknown default:
-          break
+          throw ErrorMapper.unsupportedTranscriptContent(
+            entry.map { [$0] } ?? [],
+            "The prompt holds an attachment kind this package cannot send to OpenAI."
+          )
         }
       @unknown default:
         break
@@ -68,6 +84,63 @@ extension RequestBuilder {
     }
     return hasImage ? .parts(parts) : .text(plain)
   }
+
+  // MARK: - Data entries and attachments (27.2 SDKs)
+
+  /// `content` as text when `contentType` is plain text or JSON and the bytes
+  /// are UTF-8; `nil` otherwise.
+  static func dataText(contentType: UTType, content: Data) -> String? {
+    guard contentType.conforms(to: .plainText) || contentType.conforms(to: .json) else {
+      return nil
+    }
+    return String(data: content, encoding: .utf8)
+  }
+
+  #if canImport(FoundationModels, _version: 2.1.14)
+  /// The text of a `.data` transcript entry (plain text or JSON), or `nil`
+  /// for any other entry kind. Other content types throw
+  /// `unsupportedTranscriptContent`.
+  static func dataEntryText(_ entry: Transcript.Entry) throws -> String? {
+    guard #available(iOS 27.2, macOS 27.2, visionOS 27.2, watchOS 27.2, *) else {
+      throw ErrorMapper.unsupportedTranscriptContent(
+        [entry], "A data entry needs OS 27.2 or later.")
+    }
+    guard case .data(let data) = entry else { return nil }
+    guard let value = dataText(contentType: data.contentType, content: data.content) else {
+      throw ErrorMapper.unsupportedTranscriptContent(
+        [entry],
+        "A data entry of type \(data.contentType.identifier) cannot be sent to OpenAI; "
+          + "only UTF-8 plain text and JSON can."
+      )
+    }
+    return value
+  }
+
+  /// The text of a `.data` attachment (plain text or JSON). Any other
+  /// attachment throws `unsupportedTranscriptContent` naming `entry`.
+  static func dataAttachmentText(
+    _ attachment: Transcript.Attachment,
+    entry: Transcript.Entry?
+  ) throws -> String {
+    let entries = entry.map { [$0] } ?? []
+    guard #available(iOS 27.2, macOS 27.2, visionOS 27.2, watchOS 27.2, *) else {
+      throw ErrorMapper.unsupportedTranscriptContent(
+        entries, "A data attachment needs OS 27.2 or later.")
+    }
+    guard case .data(let data) = attachment else {
+      throw ErrorMapper.unsupportedTranscriptContent(
+        entries, "The prompt holds an attachment kind this package cannot send to OpenAI.")
+    }
+    guard let value = dataText(contentType: data.contentType, content: data.content) else {
+      throw ErrorMapper.unsupportedTranscriptContent(
+        entries,
+        "A data attachment of type \(data.contentType.identifier) cannot be sent to OpenAI; "
+          + "only UTF-8 plain text and JSON can."
+      )
+    }
+    return value
+  }
+  #endif
 
   static func stripImages(_ item: ResponseInputItem) -> ResponseInputItem {
     guard case .message(let role, .parts(let parts)) = item else {

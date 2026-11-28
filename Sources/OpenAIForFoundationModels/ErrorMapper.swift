@@ -139,6 +139,22 @@ enum ErrorMapper {
     )
   }
 
+  /// Transcript content this package cannot send, as the SDK's own error.
+  static func unsupportedTranscriptContent(
+    _ entries: [Transcript.Entry],
+    _ detail: String
+  ) -> LanguageModelError {
+    .unsupportedTranscriptContent(
+      .init(
+        unsupportedContent: entries,
+        debugDescription: detail,
+        metadata: [
+          OpenAIErrorMetadata.underlyingError: OpenAIError.unsupportedCapability(detail)
+        ]
+      )
+    )
+  }
+
   /// Map a classified OpenAI / HTTP `APIError`.
   static func map(_ error: APIError, attempts: Int = 1) -> any Error {
     let detail = OpenAIError.sanitize(error.message)

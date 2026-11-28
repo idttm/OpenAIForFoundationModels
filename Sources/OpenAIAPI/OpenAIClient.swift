@@ -168,6 +168,6 @@ package struct OpenAIClient: Sendable {
 
 package enum Telemetry {
   /// This package's version, as released.
-  package static let version = "0.2.0"
+  package static let version = "0.2.1"
   static let userAgent = "OpenAIForFoundationModels/\(version) (Swift)"
 }
