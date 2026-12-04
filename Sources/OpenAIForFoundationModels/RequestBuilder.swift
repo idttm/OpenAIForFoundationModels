@@ -28,7 +28,8 @@ enum RequestBuilder {
     var input = try transcriptInput(
       from: request.transcript,
       modelID: model.id,
-      replaysStoredReasoning: storeResponses
+      replaysStoredReasoning: storeResponses,
+      images: options.images
     )
 
     // Called once per request; a retry resends this body, so it reuses the decision.
@@ -281,7 +282,8 @@ enum RequestBuilder {
   private static func transcriptInput(
     from transcript: Transcript,
     modelID: String,
-    replaysStoredReasoning: Bool = false
+    replaysStoredReasoning: Bool = false,
+    images: OpenAIImageEncoding = .default
   ) throws -> [ResponseInputItem] {
     let entries = Array(transcript)
     let latestPrompt = entries.lastIndex { entry in
@@ -331,7 +333,7 @@ enum RequestBuilder {
           TaggedItem(
             item: .message(
               role: .user,
-              content: try inputContent(from: prompt.segments, entry: entry)
+              content: try inputContent(from: prompt.segments, entry: entry, images: images)
             ),
             step: nil
           )

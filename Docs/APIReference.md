@@ -41,6 +41,11 @@ override).
   lists the tools, with `tool_choice: "none"` (default `false`).
 - `removesUncallableTools: Bool` — a narrowed step lists only its callable
   tools instead of using `allowed_tools` (default `false`).
+- `images: OpenAIImageEncoding` — image size, format and `detail` (default
+  `.default`: long edge at most 1568 px, JPEG at 0.8 for photos and images
+  over 768 px, PNG for small non-photo images, no `detail`; `.original` sends
+  full-size PNG). Each image is encoded once and cached, so a turn's steps do
+  not encode it again.
 
 ### Tool listing options
 
@@ -204,7 +209,7 @@ entry as `openai.usage.*` metadata).
 
 Instruction entries retain their position in the conversation. Image input
 applies its EXIF orientation, including mirrored orientations, to the encoded
-pixels. Strict schemas reject unsupported compositions such as `allOf`
+pixels, then is sized and encoded by `OpenAIRequestOptions.images`. Strict schemas reject unsupported compositions such as `allOf`
 locally with `LanguageModelError.unsupportedGenerationGuide`, following the
 [Structured Outputs subset](https://developers.openai.com/api/docs/guides/structured-outputs).
 

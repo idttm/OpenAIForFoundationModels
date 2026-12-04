@@ -90,6 +90,11 @@ public struct OpenAIRequestOptions: Hashable, Sendable {
   /// `GenerationOptions.toolCallingMode`, and a named function that is not
   /// callable falls back to it.
   public var removesUncallableTools: Bool
+  /// Size, format and `detail` of image input. Default
+  /// ``OpenAIImageEncoding/default``: long edge at most 1568 px, JPEG at 0.8
+  /// for photos and large images, PNG for small ones, each image encoded once
+  /// and cached. ``OpenAIImageEncoding/original`` sends full-size PNG.
+  public var images: OpenAIImageEncoding
 
   public init(
     retry: OpenAIRetryPolicy = .default,
@@ -98,7 +103,8 @@ public struct OpenAIRequestOptions: Hashable, Sendable {
     reasoningSummary: OpenAIReasoning.Summary? = nil,
     strictFunctionTools: Bool = true,
     listsToolsOnToolFreeSteps: Bool = false,
-    removesUncallableTools: Bool = false
+    removesUncallableTools: Bool = false,
+    images: OpenAIImageEncoding = .default
   ) {
     self.retry = retry
     self.stepPolicy = stepPolicy
@@ -107,6 +113,7 @@ public struct OpenAIRequestOptions: Hashable, Sendable {
     self.strictFunctionTools = strictFunctionTools
     self.listsToolsOnToolFreeSteps = listsToolsOnToolFreeSteps
     self.removesUncallableTools = removesUncallableTools
+    self.images = images
   }
 
   public static let `default` = OpenAIRequestOptions()

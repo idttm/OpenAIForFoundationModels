@@ -5,12 +5,20 @@
 The Responses client under the bridge becomes a public API, for requests that
 are not a `LanguageModelSession` turn: host-run function tools, a short
 completion, hosted web search with its citations, and a request a host sends
-itself (a background `URLSession` upload) and decodes later. With 0.3.0 code
-nothing changes: every existing test's request bodies are the same, byte for
-byte, and the bridge's behaviour is unchanged.
+itself (a background `URLSession` upload) and decodes later. Images are now
+sent bounded (see Changed). Otherwise, with 0.3.0 code nothing changes: every
+existing test's request bodies are the same, byte for byte.
 
 ### Added
 
+- `OpenAIImageEncoding`, set with `OpenAIRequestOptions.images`: the longest
+  edge an image is sent at (`maxLongEdge`; a smaller image is never
+  enlarged), JPEG at `jpegQuality` for photos and large images with PNG kept
+  for small non-photo images (`format`, `pngMaxLongEdge`), and an optional
+  `detail` (`.low`, `.high`, `.auto`) on every `input_image` part. Orientation
+  is baked into the pixels once, and each image is encoded once per setting:
+  the result is cached by a digest of its pixels, so the history replayed on
+  every step of a turn is not encoded again.
 - `OpenAIClient` (module `OpenAIAPI`, now also a library product `OpenAIAPI`
   with no Foundation Models dependency, and re-exported by
   `OpenAIForFoundationModels`): `send(_:headers:)`, `stream(_:headers:)`,
@@ -99,6 +107,10 @@ byte, and the bridge's behaviour is unchanged.
 
 ### Changed
 
+- **Image input is bounded by default.** `OpenAIImageEncoding.default`: long
+  edge at most 1568 px, JPEG at 0.8 for photos and for images over 768 px,
+  PNG for smaller non-photo images, no `detail`. 0.3.x sent every image as a
+  full-size PNG; `OpenAIImageEncoding.original` keeps that.
 - The client's types are public under prefixed names, so importing the
   package cannot make an app's own types ambiguous: `OpenAIClient.Configuration`
   (was `Configuration`), `OpenAIAPIError` (`APIError`), `OpenAIResponseRequest`

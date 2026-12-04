@@ -28,9 +28,11 @@ extension RequestBuilder {
   /// User input content: plain text, or parts when images are present. A
   /// data attachment of plain text or JSON is sent as text; any other
   /// attachment content throws `unsupportedTranscriptContent` naming `entry`.
+  /// Images are sized and encoded by `images`.
   static func inputContent(
     from segments: [Transcript.Segment],
-    entry: Transcript.Entry? = nil
+    entry: Transcript.Entry? = nil,
+    images: OpenAIImageEncoding = .default
   ) throws -> InputContent {
     var parts: [InputContentPart] = []
     var plain = ""
@@ -51,11 +53,12 @@ extension RequestBuilder {
         case .image(let image):
           parts.append(
             .imageURL(
-              try imageDataURL(
-                cgImage: image.cgImage,
-                orientation: image.orientation
+              try OpenAIImageEncoder.dataURL(
+                for: image.cgImage,
+                orientation: image.orientation,
+                encoding: images
               ),
-              detail: nil
+              detail: images.detail?.rawValue
             )
           )
         #if canImport(FoundationModels, _version: 2.1.14)
@@ -150,15 +153,6 @@ extension RequestBuilder {
     return .message(role: role, content: .text(text))
   }
 
-  private static func imageDataURL(
-    cgImage: CGImage,
-    orientation: CGImagePropertyOrientation
-  ) throws -> String {
-    let rendered = try imageWithOrientationApplied(to: cgImage, orientation: orientation)
-    let data = try pngData(from: rendered)
-    return "data:image/png;base64,\(data.base64EncodedString())"
-  }
-
   /// `image` redrawn upright, with its EXIF orientation baked into the
   /// pixels. Core Graphics only, so it is the same on every platform
   /// (watchOS has no Core Image).
@@ -237,24 +231,5 @@ extension RequestBuilder {
       throw OpenAIError.upstream(message: "Could not apply image orientation.")
     }
     return oriented
-  }
-
-  private static func pngData(from image: CGImage) throws -> Data {
-    let data = NSMutableData()
-    guard
-      let destination = CGImageDestinationCreateWithData(
-        data,
-        UTType.png.identifier as CFString,
-        1,
-        nil
-      )
-    else {
-      throw OpenAIError.upstream(message: "Could not create a PNG encoder.")
-    }
-    CGImageDestinationAddImage(destination, image, nil)
-    guard CGImageDestinationFinalize(destination) else {
-      throw OpenAIError.upstream(message: "Could not finalize PNG encoding.")
-    }
-    return data as Data
   }
 }
