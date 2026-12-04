@@ -135,6 +135,12 @@ one made things worse before it was reworded.
   and tools. A per-conversation key keeps one conversation's requests
   together; a shared key (or none) lets conversations share the common
   prefix. Which is better depends on how often your requests arrive.
+  Measured afterwards on the final configuration with the key removed (16 of
+  the 19 hard-set tasks; three time-dependent ones do not run late in the
+  day): 78% of a cold run's input was cached instead of 53%, and the cost
+  per task was $0.00050 median and $0.00063 mean, the hand-written loop's
+  mean. The first request of a task was cached whenever its set of tools
+  had been sent before.
 - **Request bytes must repeat.** The hand-written loop reported 0 cached
   tokens over 50 requests. It built its JSON body from dictionaries without
   sorted keys, so the properties of every tool schema were written in a new
