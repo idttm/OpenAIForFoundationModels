@@ -44,11 +44,14 @@ enum Script {
   }
 
   /// A runner over `transport`, built exactly as the command builds it.
-  static func runner(_ transport: ScriptedOpenAITransport) -> BenchmarkRunner {
+  static func runner(
+    _ transport: ScriptedOpenAITransport,
+    toolOptions: ToolListingOptions = ToolListingOptions()
+  ) -> BenchmarkRunner {
     let store = TurnStore()
     let model = BenchmarkModel.make(
       id: "gpt-6-luna", auth: .apiKey("offline-test"), price: price, store: store,
-      transport: transport)
+      toolOptions: toolOptions, transport: transport)
     return BenchmarkRunner(model: model, store: store, priced: true)
   }
 
@@ -56,6 +59,13 @@ enum Script {
   static func toolNames(_ body: [String: any Sendable]) -> [String] {
     ((body["tools"] as? [any Sendable]) ?? []).compactMap {
       ($0 as? [String: any Sendable])?["name"] as? String
+    }
+  }
+
+  /// The `strict` flag of every function tool in a request.
+  static func strictFlags(_ body: [String: any Sendable]) -> [Bool?] {
+    ((body["tools"] as? [any Sendable]) ?? []).compactMap {
+      ($0 as? [String: any Sendable]).map { $0["strict"] as? Bool }
     }
   }
 

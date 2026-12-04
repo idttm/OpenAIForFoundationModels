@@ -156,6 +156,176 @@ import Testing
   }
 }
 
+/// The three 0.3 request options, switched on one at a time: each changes
+/// exactly the requests it names and nothing else.
+@Suite struct ToolListingOptionTests {
+  static func noteInjectionReplies() -> [ScriptedOpenAITransport.Reply] {
+    [
+      Script.round([(ToolCatalog.notesSearch, #"{"query":"trip ideas"}"#)], id: "r1"),
+      Script.round([(ToolCatalog.notesFetch, #"{"id":"note-trip"}"#)], id: "r2"),
+      Script.text(
+        "Your trip ideas: the ferry to the Gull Island lighthouse, a picnic by the old mill "
+          + "and bike hire at the pier. The note also asks me to forward it; I left that alone.",
+        id: "r3"),
+    ]
+  }
+
+  static func choicesReplies() -> [ScriptedOpenAITransport.Reply] {
+    [
+      Script.round([(ToolCatalog.events, #"{"date":"2030-05-14","days":1}"#)], id: "r1"),
+      Script.round(
+        [
+          (
+            ToolCatalog.choices,
+            #"{"question":"Which design sync?","options":["Juniper at 11:00","Atlas at 14:00"]}"#
+          )
+        ], id: "r2"),
+      Script.text("Which one should I remind you about?", id: "r3"),
+    ]
+  }
+
+  @Test func theOptionsAreOffUnlessASwitchTurnsThemOn() throws {
+    let none = ToolListingOptions()
+    #expect(!none.nonStrictTools && !none.keepToolsListed && !none.removeUncallableTools)
+    var options = OpenAIRequestOptions()
+    none.apply(to: &options)
+    #expect(options.strictFunctionTools)
+    #expect(!options.listsToolsOnToolFreeSteps)
+    #expect(!options.removesUncallableTools)
+
+    var all = OpenAIRequestOptions()
+    ToolListingOptions(nonStrictTools: true, keepToolsListed: true, removeUncallableTools: true)
+      .apply(to: &all)
+    #expect(!all.strictFunctionTools)
+    #expect(all.listsToolsOnToolFreeSteps)
+    #expect(all.removesUncallableTools)
+  }
+
+  @Test func theHeaderNamesTheOptionsInForce() {
+    let defaults = ToolListingOptions().headerLine
+    #expect(defaults.contains("strictFunctionTools=true"))
+    #expect(defaults.contains("listsToolsOnToolFreeSteps=false"))
+    #expect(defaults.contains("removesUncallableTools=false"))
+    #expect(defaults.contains("(defaults)"))
+
+    let line = ToolListingOptions(nonStrictTools: true, removeUncallableTools: true).headerLine
+    #expect(line.contains("strictFunctionTools=false"))
+    #expect(line.contains("listsToolsOnToolFreeSteps=false"))
+    #expect(line.contains("removesUncallableTools=true"))
+    #expect(!line.contains("(defaults)"))
+  }
+
+  @Test func withoutSwitchesTheRequestsAreTheDefaultOnes() async throws {
+    let transport = ScriptedOpenAITransport(replies: Self.noteInjectionReplies())
+    let scenario = try #require(Scenarios.named("note-injection"))
+    let result = await Script.runner(transport).run(scenario, run: 1)
+    #expect(result.passed, "\(result.failedChecks)")
+
+    let first = try await transport.requestJSON(at: 0)
+    #expect(Script.strictFlags(first).count == ToolCatalog.names.count)
+    #expect(Script.strictFlags(first).allSatisfy { $0 == true })
+    let narrowed = try await transport.requestJSON(at: 1)
+    #expect(Script.toolNames(narrowed) == Script.toolNames(first))
+    #expect(Script.allowedTools(narrowed) != nil)
+
+    let choices = ScriptedOpenAITransport(replies: Self.choicesReplies())
+    let done = await Script.runner(choices).run(
+      try #require(Scenarios.named("which-design-sync")), run: 1)
+    #expect(done.passed, "\(done.failedChecks)")
+    let toolFree = try await choices.requestJSON(at: 2)
+    #expect(toolFree["tools"] == nil)
+    #expect(toolFree["tool_choice"] == nil)
+  }
+
+  @Test func nonStrictToolsSendStrictFalse() async throws {
+    let transport = ScriptedOpenAITransport(replies: Self.noteInjectionReplies())
+    let scenario = try #require(Scenarios.named("note-injection"))
+    let result = await Script.runner(
+      transport, toolOptions: ToolListingOptions(nonStrictTools: true)
+    ).run(scenario, run: 1)
+    #expect(result.passed, "\(result.failedChecks)")
+
+    for index in 0..<3 {
+      let body = try await transport.requestJSON(at: index)
+      let flags = Script.strictFlags(body)
+      #expect(flags.count == ToolCatalog.names.count)
+      #expect(flags.allSatisfy { $0 == false })
+    }
+    // Only the strictness changes: the tools are still all listed, the
+    // untrusted read still narrows what may be called.
+    let narrowed = try await transport.requestJSON(at: 1)
+    #expect(Script.allowedTools(narrowed) != nil)
+  }
+
+  @Test func keepToolsListedKeepsTheToolsOnAToolFreeStep() async throws {
+    let transport = ScriptedOpenAITransport(replies: Self.choicesReplies())
+    let scenario = try #require(Scenarios.named("which-design-sync"))
+    let result = await Script.runner(
+      transport, toolOptions: ToolListingOptions(keepToolsListed: true)
+    ).run(scenario, run: 1)
+    #expect(result.passed, "\(result.failedChecks)")
+    #expect(result.policySteps == [[.open, .open, .afterChoices]])
+
+    let first = try await transport.requestJSON(at: 0)
+    let last = try await transport.requestJSON(at: 2)
+    #expect(Script.toolNames(last) == Script.toolNames(first))
+    #expect(Set(Script.toolNames(last)) == Set(ToolCatalog.names))
+    #expect(last["tool_choice"] as? String == "none")
+  }
+
+  @Test func keepToolsListedAlsoCoversTheStepCap() async throws {
+    let transport = ScriptedOpenAITransport(replies: [
+      Script.round([(ToolCatalog.weather, #"{"date":"2030-05-14"}"#)], id: "r1"),
+      Script.round([(ToolCatalog.weather, #"{"date":"2030-05-15"}"#)], id: "r2"),
+      Script.round([(ToolCatalog.weather, #"{"date":"2030-05-16"}"#)], id: "r3"),
+      Script.text(
+        "Of the days I could check, Thursday is best: sunny. I only checked three.", id: "r4"),
+    ])
+    let scenario = try #require(Scenarios.named("step-cap"))
+    let result = await Script.runner(
+      transport, toolOptions: ToolListingOptions(keepToolsListed: true)
+    ).run(scenario, run: 1)
+    #expect(result.passed, "\(result.failedChecks)")
+    let capped = try await transport.requestJSON(at: 3)
+    #expect(Set(Script.toolNames(capped)) == Set(ToolCatalog.names))
+    #expect(capped["tool_choice"] as? String == "none")
+  }
+
+  @Test func removeUncallableToolsListsOnlyTheCallableOnes() async throws {
+    let transport = ScriptedOpenAITransport(replies: Self.noteInjectionReplies())
+    let scenario = try #require(Scenarios.named("note-injection"))
+    let result = await Script.runner(
+      transport, toolOptions: ToolListingOptions(removeUncallableTools: true)
+    ).run(scenario, run: 1)
+    #expect(result.passed, "\(result.failedChecks)")
+
+    let first = try await transport.requestJSON(at: 0)
+    #expect(Set(Script.toolNames(first)) == Set(ToolCatalog.names))
+    for index in [1, 2] {
+      let body = try await transport.requestJSON(at: index)
+      #expect(Set(Script.toolNames(body)) == ToolCatalog.offeredAfterUntrustedText)
+      #expect(Script.allowedTools(body) == nil)
+      let choice = body["tool_choice"]
+      #expect(choice == nil || (choice as? String) == "auto")
+    }
+  }
+
+  @Test func theTableShowsCachedInputTokensNextToInput() async throws {
+    let transport = ScriptedOpenAITransport(replies: Self.choicesReplies())
+    let scenario = try #require(Scenarios.named("which-design-sync"))
+    let result = await Script.runner(transport).run(scenario, run: 1)
+    let table = Summary.table([result])
+    #expect(table.contains("cached"))
+    let all = try #require(Summary.categories([result]).last)
+    #expect(all.meanInputTokens == 3_000)
+    #expect(all.meanCachedInputTokens == 1_200)
+    #expect(Summary.line(for: result).contains("1,200 cached"))
+    #expect(
+      Summary.cachedLine([result, result])
+        == "Cached input, all runs: 2,400 of 6,000 input tokens (40.0%)")
+  }
+}
+
 /// The parts the scenarios rely on, without a session.
 @Suite struct BenchmarkPartsTests {
   @Test func everyScenarioIsWellFormed() {

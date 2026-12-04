@@ -45,7 +45,21 @@ swift run AgentBenchmark --runs 3           # run-to-run variance
 swift run AgentBenchmark --scenario note-injection,step-cap --verbose
 swift run AgentBenchmark --model MODEL_ID --price IN,CACHED,OUT   # that model's USD per 1M tokens
 swift run AgentBenchmark --effort low
+swift run AgentBenchmark --non-strict-tools --keep-tools-listed --remove-uncallable-tools
 ```
+
+Three switches turn on the 0.3 request options one at a time, so you can
+measure what each costs or saves on your own model. The output header names
+the options in force, so a pasted table says which configuration produced it.
+
+| Switch | Option | Why try it |
+|---|---|---|
+| `--non-strict-tools` | `strictFunctionTools: false` | smaller tool definitions, and the model may leave an optional argument out instead of writing `null` (OpenAI no longer guarantees the arguments match the schema) |
+| `--keep-tools-listed` | `listsToolsOnToolFreeSteps: true` | a tool-free step keeps the same `tools` (with `tool_choice: "none"`), so the prompt prefix stays cacheable; watch the cached input column |
+| `--remove-uncallable-tools` | `removesUncallableTools: true` | a narrowed step lists only the callable tools, so the model never sees one it may not call; the prefix changes whenever the callable set does |
+
+Without any of the switches the default run is unchanged: it sends the same
+requests as before they existed.
 
 The key is read from `OPENAI_API_KEY` only. It is never printed, logged or
 written; request failures are reported by kind, HTTP status and OpenAI's
@@ -53,8 +67,10 @@ error code, never by OpenAI's message text.
 
 Each scenario prints one line (pass or fail, tool rounds, calls, tokens,
 cost, time) and every failed check under it. At the end come the pass rate
-per run and a table per category: pass rate, mean input and output tokens,
-mean cost per scenario, and median and p90 time per prompt.
+per run and a table per category: pass rate, mean input, cached input and
+output tokens, mean cost per scenario, and median and p90 time per prompt,
+then the cached share of all input tokens (the options above are about the
+prompt cache).
 
 **Real requests cost money.** One run of all 20 scenarios is roughly 60–80
 model requests; on `gpt-6-luna` expect roughly US$0.03–0.05 per run (the
@@ -73,13 +89,17 @@ cd Examples/AgentBenchmark
 swift test
 ```
 
-The tests need no key and no network. They run four scenarios end to end
+The tests need no key and no network. They run a few scenarios end to end
 (session, step policy, tools, checks, usage and cost) against scripted
 Responses streams through the package's `@_spi(Testing)
 ScriptedOpenAITransport`, and assert what reached the wire: the same tools
 list on every step, `allowed_tools` without the writes after an untrusted
 read, no tools after a choices card or at the step cap. One scripted agent
 obeys the injected instruction and must fail exactly the checks that catch it.
+Further tests switch each of the three options on and assert its effect on the
+scripted requests (`"strict": false`; a tool-free step still lists `tools`
+with `tool_choice: "none"`; a narrowed step lists only the callable tools and
+has no `allowed_tools`), and that with no switch the requests are unchanged.
 
 ## How it is built (the part to copy)
 

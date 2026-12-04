@@ -38,6 +38,44 @@ public struct TokenPrice: Sendable, Hashable {
   }
 }
 
+/// The three 0.3 request options the benchmark can switch on. All off by
+/// default, so a run without switches sends the same requests as 0.2.
+public struct ToolListingOptions: Sendable, Hashable {
+  /// `--non-strict-tools`: function tools are sent with `"strict": false`.
+  public var nonStrictTools: Bool
+  /// `--keep-tools-listed`: a tool-free step still lists `tools`, with `tool_choice: "none"`.
+  public var keepToolsListed: Bool
+  /// `--remove-uncallable-tools`: a narrowed step lists only the callable tools.
+  public var removeUncallableTools: Bool
+
+  public init(
+    nonStrictTools: Bool = false,
+    keepToolsListed: Bool = false,
+    removeUncallableTools: Bool = false
+  ) {
+    self.nonStrictTools = nonStrictTools
+    self.keepToolsListed = keepToolsListed
+    self.removeUncallableTools = removeUncallableTools
+  }
+
+  /// The package's options for the request-building side.
+  func apply(to options: inout OpenAIRequestOptions) {
+    options.strictFunctionTools = !nonStrictTools
+    options.listsToolsOnToolFreeSteps = keepToolsListed
+    options.removesUncallableTools = removeUncallableTools
+  }
+
+  /// One header line naming the options in force, so a pasted table says
+  /// which configuration produced it.
+  public var headerLine: String {
+    let strict = "strictFunctionTools=\(!nonStrictTools)"
+    let listed = "listsToolsOnToolFreeSteps=\(keepToolsListed)"
+    let removed = "removesUncallableTools=\(removeUncallableTools)"
+    let isDefault = self == ToolListingOptions()
+    return "Tool options: \(strict), \(listed), \(removed)" + (isDefault ? " (defaults)" : "")
+  }
+}
+
 /// Builds the model the way an app would: ONCE, with one step policy and
 /// one price, so every scenario shares one executor (and one URLSession).
 public enum BenchmarkModel {
@@ -47,12 +85,14 @@ public enum BenchmarkModel {
     effort: OpenAIReasoning.Effort? = nil,
     price: TokenPrice?,
     store: TurnStore,
+    toolOptions: ToolListingOptions = ToolListingOptions(),
     transport: (any OpenAIHTTPTransport)? = nil
   ) -> OpenAILanguageModel {
-    let options = OpenAIRequestOptions(
+    var options = OpenAIRequestOptions(
       stepPolicy: BenchmarkPolicy.make(store: store),
       pricing: price.map { price in OpenAIPricing { _, usage in price.cost(of: usage) } }
     )
+    toolOptions.apply(to: &options)
     return OpenAILanguageModel(
       name: id,
       auth: auth,

@@ -7,6 +7,8 @@ public struct CategorySummary: Sendable {
   public var passed: Int
   public var meanInputTokens: Double
   public var meanOutputTokens: Double
+  /// Mean cached input tokens (a part of the input tokens) per scenario run.
+  public var meanCachedInputTokens: Double
   /// Mean reported cost per scenario run; `nil` when nothing was priced.
   public var meanCost: Double?
   /// Per `respond` call (one prompt of the person), in seconds.
@@ -37,6 +39,7 @@ public enum Summary {
       passed: results.filter(\.passed).count,
       meanInputTokens: Double(results.map(\.inputTokens).reduce(0, +)) / count,
       meanOutputTokens: Double(results.map(\.outputTokens).reduce(0, +)) / count,
+      meanCachedInputTokens: Double(results.map(\.cachedInputTokens).reduce(0, +)) / count,
       meanCost: costs.isEmpty ? nil : costs.reduce(0, +) / Double(costs.count),
       medianSeconds: percentile(latencies, 0.5),
       p90Seconds: percentile(latencies, 0.9)
@@ -77,6 +80,7 @@ public enum Summary {
       "  \(status)  \(pad(result.scenario, 22)) \(pad("\(rounds) rounds", 10))"
       + "\(pad("\(result.record.calls.count) calls", 9))"
       + "\(pad(grouped(result.inputTokens) + " in", 11))"
+      + "\(pad(grouped(result.cachedInputTokens) + " cached", 13))"
       + "\(pad(grouped(result.outputTokens) + " out", 10))"
       + "\(pad(money(result.cost), 10))\(String(format: "%.1f s", latency))"
     if let error = result.error {
@@ -92,19 +96,30 @@ public enum Summary {
   public static func table(_ results: [ScenarioResult]) -> String {
     var lines = [
       pad("category", 24) + lpad("runs", 5) + lpad("pass", 7) + lpad("in tok", 9)
-        + lpad("out tok", 9) + lpad("cost/run", 10) + lpad("median", 9) + lpad("p90", 8)
+        + lpad("cached", 9) + lpad("out tok", 9) + lpad("cost/run", 10) + lpad("median", 9)
+        + lpad("p90", 8)
     ]
     for row in categories(results) {
       lines.append(
         pad(row.name, 24) + lpad("\(row.runs)", 5)
           + lpad(String(format: "%.3f", row.passRate), 7)
           + lpad(grouped(Int(row.meanInputTokens.rounded())), 9)
+          + lpad(grouped(Int(row.meanCachedInputTokens.rounded())), 9)
           + lpad(grouped(Int(row.meanOutputTokens.rounded())), 9)
           + lpad(money(row.meanCost), 10)
           + lpad(String(format: "%.1f s", row.medianSeconds), 9)
           + lpad(String(format: "%.1f s", row.p90Seconds), 8))
     }
     return lines.joined(separator: "\n")
+  }
+
+  /// Cached input over all runs, as a share of the input tokens.
+  public static func cachedLine(_ results: [ScenarioResult]) -> String {
+    let input = results.map(\.inputTokens).reduce(0, +)
+    let cached = results.map(\.cachedInputTokens).reduce(0, +)
+    let share = input == 0 ? 0 : Double(cached) / Double(input) * 100
+    return "Cached input, all runs: \(grouped(cached)) of \(grouped(input)) input tokens"
+      + String(format: " (%.1f%%)", share)
   }
 
   static func money(_ value: Double?) -> String {

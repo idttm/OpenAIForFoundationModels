@@ -60,6 +60,9 @@ byte.
   (pass rate per run, cost and its basis, caveats, what helped), and
   `Examples/AgentBenchmark`, a runnable benchmark with invented scenarios,
   synthetic tools, a per-step policy and offline smoke tests.
+- `Examples/AgentBenchmark` can switch on the three 0.3 options
+  (`--non-strict-tools`, `--keep-tools-listed`, `--remove-uncallable-tools`),
+  names the options in force in its header and shows cached input tokens.
 
 ## 0.2.0 — 2026-10-22
 

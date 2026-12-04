@@ -14,6 +14,15 @@ struct AgentBenchmarkCommand {
       --effort LEVEL         Reasoning effort: none, minimal, low, medium, high, xhigh, max.
       --price IN,CACHED,OUT  USD per million input, cached input and output tokens.
       --verbose              Print each reply under its result line.
+      --non-strict-tools     Send function tools with "strict": false: smaller tool definitions and
+                             optional arguments may be left out, but OpenAI no longer guarantees
+                             that arguments match the schema.
+      --keep-tools-listed    Keep `tools` in the request on a tool-free step (tool_choice "none"):
+                             the prompt prefix stays cacheable, at the cost of the tools' tokens.
+      --remove-uncallable-tools
+                             List only the callable tools on a narrowed step, with no allowed_tools:
+                             the model never sees a tool it may not call, but the prefix changes
+                             whenever the callable set does.
 
     The API key is read from OPENAI_API_KEY only. Every run sends real requests and costs money.
     """
@@ -21,7 +30,10 @@ struct AgentBenchmarkCommand {
   static let flagsWithValues: Set<String> = [
     "--runs", "--model", "--scenario", "--effort", "--price",
   ]
-  static let switches: Set<String> = ["--list", "--verbose", "--help", "-h"]
+  static let switches: Set<String> = [
+    "--list", "--verbose", "--help", "-h",
+    "--non-strict-tools", "--keep-tools-listed", "--remove-uncallable-tools",
+  ]
 
   static func main() async {
     let arguments = Array(CommandLine.arguments.dropFirst())
@@ -49,6 +61,10 @@ struct AgentBenchmarkCommand {
       } ?? TokenPrice.known[modelID]
     let selected = selectedScenarios(value(after: "--scenario", in: arguments))
     let verbose = arguments.contains("--verbose")
+    let toolOptions = ToolListingOptions(
+      nonStrictTools: arguments.contains("--non-strict-tools"),
+      keepToolsListed: arguments.contains("--keep-tools-listed"),
+      removeUncallableTools: arguments.contains("--remove-uncallable-tools"))
 
     // The key comes from the environment only; it is never printed, logged
     // or written anywhere.
@@ -62,10 +78,12 @@ struct AgentBenchmarkCommand {
     // One store, one policy, one model for the whole benchmark.
     let store = TurnStore()
     let model = BenchmarkModel.make(
-      id: modelID, auth: .apiKey(key), effort: effort, price: price, store: store)
+      id: modelID, auth: .apiKey(key), effort: effort, price: price, store: store,
+      toolOptions: toolOptions)
     let runner = BenchmarkRunner(model: model, store: store, priced: price != nil)
 
     print("AgentBenchmark: \(modelID), \(selected.count) scenarios x \(runs) run(s)")
+    print(toolOptions.headerLine)
     if let price {
       print(
         "Price (USD per 1M tokens): input \(price.input), cached \(price.cachedInput), "
@@ -101,6 +119,7 @@ struct AgentBenchmarkCommand {
     }
     print("Pass rate per run: \(rates.joined(separator: ", "))")
     print(Summary.table(results))
+    print(Summary.cachedLine(results))
     if price != nil {
       let total = results.compactMap(\.cost).reduce(0, +)
       print(String(format: "Reported cost, all runs: $%.4f", total))
