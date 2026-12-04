@@ -131,6 +131,16 @@ enum RequestBuilder {
       response.input.append(.developer(instruction))
     }
 
+    // After everything else: the body measured here is the body sent.
+    if let limit = options.images.maxRequestBytes {
+      response = try boundingImages(
+        response,
+        limit: limit,
+        labels: imageLabels(in: request.transcript),
+        omittedText: options.images.omittedImageText
+      ).request
+    }
+
     return Built(request: response, isStructured: isStructured)
   }
 

@@ -46,6 +46,9 @@ override).
   over 768 px, PNG for small non-photo images, no `detail`; `.original` sends
   full-size PNG). Each image is encoded once and cached, so a turn's steps do
   not encode it again.
+  `maxRequestBytes` bounds one request's JSON body: over it, images are left
+  out oldest first, each replaced by its attachment label (or
+  `omittedImageText`).
 
 ### Tool listing options
 

@@ -131,7 +131,126 @@ struct ImageEncodingTests {
     #expect(OpenAIImageEncoding.original.format == .png)
   }
 
+  // MARK: The request bound
+
+  @Test("Over maxRequestBytes the image is left out and its label stands in; the body fits")
+  func boundLeavesImageOutWithItsLabel() throws {
+    let limit = 4_000
+    let built = try build(
+      [prompt("What is this?", images: [(makeNoise(width: 200, height: 200), "[photo 1: a red square]")])],
+      encoding: OpenAIImageEncoding(maxLongEdge: nil, format: .png, maxRequestBytes: limit)
+    )
+    #expect(imageCount(built.request) == 0)
+    #expect(texts(built.request).contains("[photo 1: a red square]"))
+    #expect(try RequestBuilder.bodyBytes(built.request) <= limit)
+  }
+
+  @Test("An image without a label is replaced by omittedImageText")
+  func boundUsesTheDefaultText() throws {
+    let built = try build(
+      [prompt("What is this?", images: [(makeNoise(width: 200, height: 200), nil)])],
+      encoding: OpenAIImageEncoding(maxLongEdge: nil, format: .png, maxRequestBytes: 4_000, omittedImageText: "[no image]")
+    )
+    #expect(imageCount(built.request) == 0)
+    #expect(texts(built.request).contains("[no image]"))
+  }
+
+  @Test("Within maxRequestBytes, or with no bound, the image is sent")
+  func boundKeepsAFittingImage() throws {
+    let entries = [prompt("What is this?", images: [(makeNoise(width: 200, height: 200), "[photo 1]")])]
+    let wide = try build(entries, encoding: OpenAIImageEncoding(maxLongEdge: nil, format: .png, maxRequestBytes: 10_000_000))
+    #expect(imageCount(wide.request) == 1)
+    #expect(!texts(wide.request).contains("[photo 1]"))
+    let unbounded = try build(entries, encoding: OpenAIImageEncoding(maxLongEdge: nil, format: .png))
+    #expect(imageCount(unbounded.request) == 1)
+  }
+
+  @Test("The oldest image goes first; a newer one that fits stays")
+  func boundLeavesTheOldestOutFirst() throws {
+    let built = try build(
+      [
+        prompt("Look at this.", images: [(makeNoise(width: 200, height: 200), "[photo 1]")]),
+        Fixture.response("A gradient."),
+        prompt("And this one?", images: [(makeImage(width: 2, height: 2), "[photo 2]")]),
+      ],
+      encoding: OpenAIImageEncoding(maxLongEdge: nil, format: .png, maxRequestBytes: 4_000)
+    )
+    #expect(imageCount(built.request) == 1)
+    #expect(texts(built.request).contains("[photo 1]"))
+    #expect(!texts(built.request).contains("[photo 2]"))
+  }
+
+  @Test("Text alone over the bound: every image is left out and the request is still built")
+  func boundTextAloneOver() throws {
+    let built = try build(
+      [prompt(String(repeating: "a", count: 6_000), images: [(makeImage(width: 2, height: 2), "[photo 1]")])],
+      encoding: OpenAIImageEncoding(maxLongEdge: nil, format: .png, maxRequestBytes: 4_000)
+    )
+    #expect(imageCount(built.request) == 0)
+    #expect(texts(built.request).contains("[photo 1]"))
+  }
+
   // MARK: Helpers
+
+  /// An opaque bitmap of pseudo-random pixels: it does not compress, so its PNG is large (about 160 KB at 200 × 200).
+  private func makeNoise(width: Int, height: Int) -> CGImage {
+    var state: UInt32 = 2_463_534_242
+    var bytes = [UInt8](repeating: 255, count: width * height * 4)
+    for index in bytes.indices where index % 4 != 3 {
+      state ^= state << 13
+      state ^= state >> 17
+      state ^= state << 5
+      bytes[index] = UInt8(truncatingIfNeeded: state)
+    }
+    let provider = CGDataProvider(data: Data(bytes) as CFData)!
+    return CGImage(
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bitsPerPixel: 32,
+      bytesPerRow: width * 4,
+      space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+      provider: provider,
+      decode: nil,
+      shouldInterpolate: false,
+      intent: .defaultIntent
+    )!
+  }
+
+  private func prompt(_ text: String, images: [(CGImage, String?)]) -> Transcript.Entry {
+    let parts: [Transcript.Segment] = images.map { image, label in
+      .attachment(Transcript.AttachmentSegment(content: .image(Transcript.ImageAttachment(image)), label: label))
+    }
+    return .prompt(Transcript.Prompt(segments: [Fixture.text(text)] + parts, options: GenerationOptions()))
+  }
+
+  private func build(_ entries: [Transcript.Entry], encoding: OpenAIImageEncoding) throws -> RequestBuilder.Built {
+    try RequestBuilder.build(
+      from: Fixture.request(entries),
+      model: OpenAIModel(id: "gpt-4o-mini"),
+      strictCapabilities: false,
+      options: OpenAIRequestOptions(images: isolated(encoding))
+    )
+  }
+
+  private func parts(_ request: OpenAIResponseRequest) -> [OpenAIInputContentPart] {
+    request.input.flatMap { item -> [OpenAIInputContentPart] in
+      guard case .message(_, .parts(let parts)) = item else { return [] }
+      return parts
+    }
+  }
+
+  private func imageCount(_ request: OpenAIResponseRequest) -> Int {
+    parts(request).filter {
+      if case .imageURL = $0 { return true }
+      return false
+    }.count
+  }
+
+  private func texts(_ request: OpenAIResponseRequest) -> [String] {
+    parts(request).compactMap(\.textValue)
+  }
 
   private func isolated(_ encoding: OpenAIImageEncoding) -> OpenAIImageEncoding {
     var copy = encoding

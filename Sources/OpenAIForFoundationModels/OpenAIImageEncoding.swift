@@ -1,7 +1,9 @@
 import CoreGraphics
 import CryptoKit
 import Foundation
+import FoundationModels
 import ImageIO
+import OpenAIAPI
 import Synchronization
 import UniformTypeIdentifiers
 
@@ -19,6 +21,11 @@ import UniformTypeIdentifiers
 /// once: the result is cached by a SHA-256 digest of its pixels, orientation
 /// and these settings, so the history replayed on every step of a turn is not
 /// encoded again.
+///
+/// With ``maxRequestBytes`` set, every request of a turn (each tool round included) is measured as it is about to
+/// be sent: while its JSON body is over the bound, the oldest image still in it is left out and a text part stands in
+/// its place, the image's attachment label when it has one (`Transcript.AttachmentSegment.label`), else
+/// ``omittedImageText``. A body still over the bound with every image left out is sent as it is.
 ///
 /// ```swift
 /// // A request body with three photos that has to stay small:
@@ -50,6 +57,11 @@ public struct OpenAIImageEncoding: Hashable, Sendable {
   public var pngMaxLongEdge: Int
   /// `detail` sent with every image; `nil` sends none (OpenAI then uses `auto`).
   public var detail: Detail?
+  /// The most bytes one request's JSON body may take before its images are left out, oldest first; `nil` (default):
+  /// no bound.
+  public var maxRequestBytes: Int?
+  /// The text sent in place of an image left out for ``maxRequestBytes`` when its attachment has no label.
+  public var omittedImageText: String
 
   /// Test hook: an isolated cache instead of the shared one.
   var cache: OpenAIImageEncodingCache?
@@ -59,14 +71,21 @@ public struct OpenAIImageEncoding: Hashable, Sendable {
     format: Format = .automatic,
     jpegQuality: Double = 0.8,
     pngMaxLongEdge: Int = 768,
-    detail: Detail? = nil
+    detail: Detail? = nil,
+    maxRequestBytes: Int? = nil,
+    omittedImageText: String = OpenAIImageEncoding.defaultOmittedImageText
   ) {
     self.maxLongEdge = maxLongEdge
     self.format = format
     self.jpegQuality = jpegQuality
     self.pngMaxLongEdge = pngMaxLongEdge
     self.detail = detail
+    self.maxRequestBytes = maxRequestBytes
+    self.omittedImageText = omittedImageText
   }
+
+  /// ``omittedImageText`` by default.
+  public static let defaultOmittedImageText = "[An image was attached here; it was left out of this request to keep it small.]"
 
   /// Long edge 1568 px, JPEG at 0.8 for photos and large images, PNG up to
   /// 768 px, no `detail`.
@@ -212,6 +231,71 @@ enum OpenAIImageEncoder {
       hasher.update(bufferPointer: UnsafeRawBufferPointer(start: bytes, count: length))
     }
     return Data(hasher.finalize())
+  }
+}
+
+// MARK: - The request bound
+
+extension RequestBuilder {
+  /// The encoder the client sends a body with (sorted keys), so a measured body is the sent body.
+  private static let bodyEncoder: JSONEncoder = {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    return encoder
+  }()
+
+  /// The bytes of `request`'s JSON body as the client sends it.
+  static func bodyBytes(_ request: ResponseRequest) throws -> Int {
+    try bodyEncoder.encode(request).count
+  }
+
+  /// The labels of the transcript's image attachments, in the order their parts appear in a request (prompts only:
+  /// nothing else carries an image part).
+  static func imageLabels(in transcript: Transcript) -> [String?] {
+    var labels: [String?] = []
+    for entry in transcript {
+      guard case .prompt(let prompt) = entry else { continue }
+      for segment in prompt.segments {
+        guard case .attachment(let attachment) = segment, case .image = attachment.content else { continue }
+        labels.append(attachment.label)
+      }
+    }
+    return labels
+  }
+
+  /// `request` with images left out, oldest first, while its body is over `limit`; each left-out image becomes a
+  /// text part: its label (`labels`, by the image's position), else `omittedText`. Returns how many were left out.
+  static func boundingImages(
+    _ request: ResponseRequest,
+    limit: Int,
+    labels: [String?],
+    omittedText: String
+  ) throws -> (request: ResponseRequest, omitted: Int) {
+    var bounded = request
+    var omitted = 0
+    while try bodyBytes(bounded) > limit, let position = firstImage(in: bounded.input) {
+      let label = labels.indices.contains(omitted)
+        ? labels[omitted]?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+      let text = label.flatMap { $0.isEmpty ? nil : $0 } ?? omittedText
+      guard case .message(let role, .parts(var parts)) = bounded.input[position.item] else { break }
+      parts[position.part] = .text(text)
+      bounded.input[position.item] = .message(role: role, content: .parts(parts))
+      omitted += 1
+    }
+    return (bounded, omitted)
+  }
+
+  private static func firstImage(in input: [ResponseInputItem]) -> (item: Int, part: Int)? {
+    for (item, value) in input.enumerated() {
+      guard case .message(_, .parts(let parts)) = value else { continue }
+      if let part = parts.firstIndex(where: {
+        if case .imageURL = $0 { return true }
+        return false
+      }) {
+        return (item, part)
+      }
+    }
+    return nil
   }
 }
 

@@ -19,6 +19,13 @@ existing test's request bodies are the same, byte for byte.
   is baked into the pixels once, and each image is encoded once per setting:
   the result is cached by a digest of its pixels, so the history replayed on
   every step of a turn is not encoded again.
+- `OpenAIImageEncoding.maxRequestBytes` (default `nil`, no bound): every
+  request of a turn, each tool round included, is measured as it is about to
+  be sent; while its JSON body is over the bound the oldest image still in it
+  is left out, and a text part stands in its place: the attachment's label
+  (`Transcript.AttachmentSegment.label`) when it has one, else
+  `omittedImageText`. A body still over the bound with every image left out
+  is sent as it is.
 - `OpenAIClient` (module `OpenAIAPI`, now also a library product `OpenAIAPI`
   with no Foundation Models dependency, and re-exported by
   `OpenAIForFoundationModels`): `send(_:headers:)`, `stream(_:headers:)`,
