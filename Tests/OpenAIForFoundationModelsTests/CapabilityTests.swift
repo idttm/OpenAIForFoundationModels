@@ -14,7 +14,9 @@ import Testing
     var days: Int
   }
 
-  @Test(arguments: ["gpt-6-luna", "gpt-6-sol", "gpt-6-astra", "gpt-6.1-sol", "GPT-6-Luna-2026-09-01"])
+  @Test(arguments: [
+    "gpt-6-luna", "gpt-6-sol", "gpt-6-astra", "gpt-6.1-sol", "GPT-6-Luna-2026-09-01",
+  ])
   func gpt6IdsGetEveryCapability(id: String) {
     let model = OpenAILanguageModel(name: id, auth: .apiKey("sk-test"))
     #expect(model.model.capabilities.toolCalling)
@@ -29,9 +31,13 @@ import Testing
   }
 
   @Test func gpt6EffortSetsFollowTheFamily() {
-    #expect(!OpenAIModel(id: "gpt-6-astra").reasoning!.supportedEfforts.contains(OpenAIReasoning.Effort.none))
+    #expect(
+      !OpenAIModel(id: "gpt-6-astra").reasoning!.supportedEfforts.contains(
+        OpenAIReasoning.Effort.none))
     #expect(!OpenAIModel(id: "gpt-6.1-sol").reasoning!.supportedEfforts.contains(.minimal))
-    #expect(OpenAIModel(id: "gpt-6-luna").reasoning!.supportedEfforts.contains(OpenAIReasoning.Effort.none))
+    #expect(
+      OpenAIModel(id: "gpt-6-luna").reasoning!.supportedEfforts.contains(
+        OpenAIReasoning.Effort.none))
     #expect(!OpenAIModel(id: "gpt-6-luna").reasoning!.supportedEfforts.contains(.minimal))
     #expect(OpenAIModel(id: "o4-mini").reasoning!.supportedEfforts == [.high, .medium, .low])
   }
@@ -104,7 +110,8 @@ import Testing
         return
       }
       #expect(value.capability == .toolCalling)
-      #expect(error.openAIError == .unsupportedCapability("plain does not advertise function calling."))
+      #expect(
+        error.openAIError == .unsupportedCapability("plain does not advertise function calling."))
     }
   }
 
@@ -138,7 +145,9 @@ import Testing
     #expect(configuration.fixedReasoning == nil)
     #expect(configuration.defaultReasoning == .effort(.medium))
 
-    func effort(_ contextOptions: ContextOptions, metadata: [String: String] = [:]) throws -> String? {
+    func effort(_ contextOptions: ContextOptions, metadata: [String: String] = [:]) throws
+      -> String?
+    {
       try RequestBuilder.build(
         from: Fixture.request(
           [Fixture.prompt("Hi")],
@@ -152,7 +161,10 @@ import Testing
     }
     #expect(try effort(ContextOptions()) == "medium")
     #expect(try effort(ContextOptions(reasoningLevel: .light)) == "low")
-    #expect(try effort(ContextOptions(reasoningLevel: .light), metadata: [OpenAIRequestMetadata.reasoningEffort: "high"]) == "high")
+    #expect(
+      try effort(
+        ContextOptions(reasoningLevel: .light),
+        metadata: [OpenAIRequestMetadata.reasoningEffort: "high"]) == "high")
 
     // An explicit `reasoning:` stays fixed.
     let fixed = OpenAILanguageModel(

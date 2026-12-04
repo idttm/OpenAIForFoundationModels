@@ -57,17 +57,20 @@ import Testing
   }
 
   @Test func onlyWithARequiredChoiceUsesTheRequiredMode() throws {
-    let request = try build(OpenAIStepDecision(tools: .only(["echo", "notes"]), toolChoice: .required))
+    let request = try build(
+      OpenAIStepDecision(tools: .only(["echo", "notes"]), toolChoice: .required))
     #expect(
       request.toolChoice
-        == .allowedTools(mode: .required, tools: [.function(name: "echo"), .function(name: "notes")])
+        == .allowedTools(
+          mode: .required, tools: [.function(name: "echo"), .function(name: "notes")])
     )
     // GenerationOptions `.required` is inherited the same way.
     let inherited = try build(
       OpenAIStepDecision(tools: .only(["echo"])),
       generationOptions: GenerationOptions(toolCallingMode: .required)
     )
-    #expect(inherited.toolChoice == .allowedTools(mode: .required, tools: [.function(name: "echo")]))
+    #expect(
+      inherited.toolChoice == .allowedTools(mode: .required, tools: [.function(name: "echo")]))
   }
 
   @Test func onlyEveryEnabledToolSendsAPlainChoice() throws {
@@ -86,7 +89,8 @@ import Testing
   }
 
   @Test func noneSendsNoToolsAtAll() throws {
-    for decision in [OpenAIStepDecision(tools: .none), OpenAIStepDecision(tools: .only(["ghost"]))] {
+    for decision in [OpenAIStepDecision(tools: .none), OpenAIStepDecision(tools: .only(["ghost"]))]
+    {
       let request = try build(decision)
       #expect(request.tools == nil)
       #expect(request.toolChoice == nil)
@@ -112,7 +116,8 @@ import Testing
       from: request,
       model: noTools,
       strictCapabilities: true,
-      options: OpenAIRequestOptions(stepPolicy: OpenAIStepPolicy { _ in OpenAIStepDecision(tools: .none) })
+      options: OpenAIRequestOptions(
+        stepPolicy: OpenAIStepPolicy { _ in OpenAIStepDecision(tools: .none) })
     ).request
     #expect(built.tools == nil)
     #expect(built.toolChoice == nil)
@@ -120,10 +125,16 @@ import Testing
 
   @Test func toolChoiceOverridesGenerationOptions() throws {
     let required = GenerationOptions(toolCallingMode: .required)
-    #expect(try build(OpenAIStepDecision(toolChoice: .auto), generationOptions: required).toolChoice == .auto)
+    #expect(
+      try build(OpenAIStepDecision(toolChoice: .auto), generationOptions: required).toolChoice
+        == .auto)
     #expect(try build(OpenAIStepDecision(toolChoice: .required)).toolChoice == .required)
-    #expect(try build(OpenAIStepDecision(toolChoice: .none), generationOptions: required).toolChoice == ToolChoice.none)
-    #expect(try build(OpenAIStepDecision(toolChoice: .function("lookup"))).toolChoice == .function(name: "lookup"))
+    #expect(
+      try build(OpenAIStepDecision(toolChoice: .none), generationOptions: required).toolChoice
+        == ToolChoice.none)
+    #expect(
+      try build(OpenAIStepDecision(toolChoice: .function("lookup"))).toolChoice
+        == .function(name: "lookup"))
     #expect(try build(.default, generationOptions: required).toolChoice == .required)
     #expect(try build(.default).toolChoice == nil)
     #expect(
@@ -135,9 +146,12 @@ import Testing
   @Test func aFunctionChoiceForAToolNotCallableFallsBack() throws {
     let required = GenerationOptions(toolCallingMode: .required)
     // Not enabled at all: GenerationOptions decide.
-    #expect(try build(OpenAIStepDecision(toolChoice: .function("ghost")), generationOptions: required).toolChoice == .required)
+    #expect(
+      try build(OpenAIStepDecision(toolChoice: .function("ghost")), generationOptions: required)
+        .toolChoice == .required)
     // Enabled but not allowed this step: the allowed set decides.
-    let restricted = try build(OpenAIStepDecision(tools: .only(["echo"]), toolChoice: .function("lookup")))
+    let restricted = try build(
+      OpenAIStepDecision(tools: .only(["echo"]), toolChoice: .function("lookup")))
     #expect(restricted.toolChoice == .allowedTools(mode: .auto, tools: [.function(name: "echo")]))
   }
 

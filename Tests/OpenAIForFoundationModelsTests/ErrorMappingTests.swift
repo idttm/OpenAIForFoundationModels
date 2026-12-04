@@ -20,7 +20,9 @@ import Testing
     }
   }
 
-  private func modelError(_ replies: [ScriptedOpenAITransport.Reply]) async throws -> LanguageModelError {
+  private func modelError(_ replies: [ScriptedOpenAITransport.Reply]) async throws
+    -> LanguageModelError
+  {
     let error = await failure(replies)
     return try #require(error as? LanguageModelError, "got \(String(describing: error))")
   }
@@ -30,7 +32,8 @@ import Testing
     let error = try await modelError([
       .error(
         status: 429,
-        body: Fixture.errorBody("Rate limit reached for requests", type: "requests", code: "rate_limit_exceeded"),
+        body: Fixture.errorBody(
+          "Rate limit reached for requests", type: "requests", code: "rate_limit_exceeded"),
         headers: ["retry-after": "7", "x-request-id": "req_abc"]
       )
     ])
@@ -84,7 +87,9 @@ import Testing
     let quota = await failure([
       .error(
         status: 429,
-        body: Fixture.errorBody("You exceeded your current quota.", type: "insufficient_quota", code: "insufficient_quota")
+        body: Fixture.errorBody(
+          "You exceeded your current quota.", type: "insufficient_quota", code: "insufficient_quota"
+        )
       )
     ])
     #expect(quota as? OpenAIError == .insufficientCredits())
@@ -105,7 +110,9 @@ import Testing
   }
 
   @Test func credentialsComeFromTheStatusNotFromWordsInTheMessage() async throws {
-    let unauthorized = await failure([.error(status: 401, body: Fixture.errorBody("Incorrect API key provided."))])
+    let unauthorized = await failure([
+      .error(status: 401, body: Fixture.errorBody("Incorrect API key provided."))
+    ])
     #expect(unauthorized as? OpenAIError == .missingOrInvalidCredential())
 
     // 0.1.0 read "api key" and "quota" anywhere in a message.
@@ -125,7 +132,8 @@ import Testing
       Issue.record("expected refusal, got \(error)")
       return
     }
-    #expect(error.openAIMetadata[OpenAIErrorMetadata.refusal] as? String == "I can't help with that.")
+    #expect(
+      error.openAIMetadata[OpenAIErrorMetadata.refusal] as? String == "I can't help with that.")
     #expect(error.openAIMetadata[OpenAIErrorMetadata.responseID] as? String == "resp_ref")
     #expect(error.openAIError == .refusal(message: "I can't help with that."))
   }
@@ -141,7 +149,8 @@ import Testing
       return
     }
     #expect(error.openAIMetadata[OpenAIErrorMetadata.responseID] as? String == "resp_cf")
-    #expect(error.openAIMetadata[OpenAIErrorMetadata.incompleteReason] as? String == "content_filter")
+    #expect(
+      error.openAIMetadata[OpenAIErrorMetadata.incompleteReason] as? String == "content_filter")
 
     // A length stop stays an incomplete response.
     let length = await failure([
@@ -216,7 +225,9 @@ import Testing
     let error = await failure([
       .error(
         status: 429,
-        body: Fixture.errorBody("You exceeded your current quota.", type: "insufficient_quota", code: "insufficient_quota"),
+        body: Fixture.errorBody(
+          "You exceeded your current quota.", type: "insufficient_quota", code: "insufficient_quota"
+        ),
         headers: ["x-request-id": "req_quota", "openai-organization": "org-secret"]
       )
     ])
@@ -276,13 +287,16 @@ import Testing
         return "other"
       }
     }
-    #expect(classify(OpenAIError.insufficientCredits(details: .init(statusCode: 402, attempts: 1))) == "billing")
+    #expect(
+      classify(OpenAIError.insufficientCredits(details: .init(statusCode: 402, attempts: 1)))
+        == "billing")
     #expect(classify(OpenAIError.http(status: 500, message: "x")) == "http 500")
     #expect(
       OpenAIError.http(status: 500, message: "x", details: .init(requestID: "a"))
         == OpenAIError.http(status: 500, message: "x")
     )
-    #expect(OpenAIError.http(status: 500, message: "x") != OpenAIError.http(status: 502, message: "x"))
+    #expect(
+      OpenAIError.http(status: 500, message: "x") != OpenAIError.http(status: 502, message: "x"))
     #expect(OpenAIError.invalidEndpoint("x").details == nil)
   }
 
@@ -293,7 +307,10 @@ import Testing
       dependencies: []
     )
     let cases: [(LanguageModelExecutorGenerationRequest, LanguageModelCapabilities.Capability)] = [
-      (Fixture.request([Fixture.prompt("x")], tools: [try Fixture.toolDefinition("echo")]), .toolCalling),
+      (
+        Fixture.request([Fixture.prompt("x")], tools: [try Fixture.toolDefinition("echo")]),
+        .toolCalling
+      ),
       (Fixture.request([Fixture.prompt("x")], schema: schema), .guidedGeneration),
     ]
     for (request, capability) in cases {

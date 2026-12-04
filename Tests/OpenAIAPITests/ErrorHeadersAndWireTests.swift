@@ -18,14 +18,32 @@ struct ErrorHeadersAndWireTests {
   @Test(
     "Classifies by code, then status, never by words in the message",
     arguments: [
-      (429, #"{"error":{"message":"Quota","type":"insufficient_quota","code":"insufficient_quota"}}"#, APIError.Kind.insufficientCredits),
-      (429, #"{"error":{"message":"Slow down","type":"requests","code":"rate_limit_exceeded"}}"#, .rateLimit),
+      (
+        429,
+        #"{"error":{"message":"Quota","type":"insufficient_quota","code":"insufficient_quota"}}"#,
+        APIError.Kind.insufficientCredits
+      ),
+      (
+        429, #"{"error":{"message":"Slow down","type":"requests","code":"rate_limit_exceeded"}}"#,
+        .rateLimit
+      ),
       (402, #"{"error":{"message":"Payment required"}}"#, .paymentRequired),
       (408, #"{"error":{"message":"Request timeout"}}"#, .timeout),
       (504, #"{"error":{"message":"Gateway timeout"}}"#, .timeout),
-      (400, #"{"error":{"message":"The api key parameter and quota field are invalid","type":"invalid_request_error"}}"#, .invalidRequest),
-      (400, #"{"error":{"message":"Bad image","type":"invalid_request_error","code":"content_policy_violation"}}"#, .contentFilter),
-      (400, #"{"error":{"message":"x","type":"invalid_request_error","code":400}}"#, .invalidRequest),
+      (
+        400,
+        #"{"error":{"message":"The api key parameter and quota field are invalid","type":"invalid_request_error"}}"#,
+        .invalidRequest
+      ),
+      (
+        400,
+        #"{"error":{"message":"Bad image","type":"invalid_request_error","code":"content_policy_violation"}}"#,
+        .contentFilter
+      ),
+      (
+        400, #"{"error":{"message":"x","type":"invalid_request_error","code":400}}"#,
+        .invalidRequest
+      ),
     ]
   )
   func classifies(status: Int, body: String, expected: APIError.Kind) {
@@ -77,14 +95,18 @@ struct ErrorHeadersAndWireTests {
       now: now
     )
     #expect(reset.retryAfterSeconds == nil)
-    #expect(abs((reset.resetDate ?? .distantPast).timeIntervalSince(now) - 0.02) < 1e-6, "the exhausted limit decides")
+    #expect(
+      abs((reset.resetDate ?? .distantPast).timeIntervalSince(now) - 0.02) < 1e-6,
+      "the exhausted limit decides")
 
     var neither = APIError(kind: .rateLimit, message: "x", statusCode: 429)
     neither.applyResponseHeaders(
       response(429, ["x-ratelimit-reset-requests": "2s", "x-ratelimit-reset-tokens": "7s"]),
       now: now
     )
-    #expect(abs((neither.resetDate ?? .distantPast).timeIntervalSince(now) - 7) < 1e-6, "the later reset when none is exhausted")
+    #expect(
+      abs((neither.resetDate ?? .distantPast).timeIntervalSince(now) - 7) < 1e-6,
+      "the later reset when none is exhausted")
   }
 
   @Test(
@@ -110,7 +132,8 @@ struct ErrorHeadersAndWireTests {
   func readsContextNumbers() {
     let stated = APIError(
       kind: .contextLength,
-      message: "This model's maximum context length is 128000 tokens. However, your messages resulted in 130500 tokens.",
+      message:
+        "This model's maximum context length is 128000 tokens. However, your messages resulted in 130500 tokens.",
       statusCode: 400
     )
     #expect(stated.contextNumbers?.contextSize == 128_000)
@@ -223,6 +246,7 @@ private struct HeaderTransport: HTTPTransport {
   }
 
   private func response(for request: URLRequest) -> HTTPURLResponse {
-    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
+    HTTPURLResponse(
+      url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
   }
 }

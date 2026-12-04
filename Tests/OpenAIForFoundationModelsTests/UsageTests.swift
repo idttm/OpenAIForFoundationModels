@@ -24,7 +24,8 @@ import Testing
         [.echo("call_cost", "x")],
         usage: Fixture.usage(input: 10, cached: 4, output: 5, reasoning: 2)
       ),
-      Fixture.textReply(["round two"], usage: Fixture.usage(input: 20, cached: 6, output: 7, reasoning: 3)),
+      Fixture.textReply(
+        ["round two"], usage: Fixture.usage(input: 20, cached: 6, output: 7, reasoning: 3)),
       Fixture.textReply(["next turn"], usage: Fixture.usage(input: 4, output: 1)),
     ])
     let session = LanguageModelSession(
@@ -126,12 +127,13 @@ import Testing
     }
     #expect(entryID == "tools")
     #expect(usage.inputTokens == 3 && usage.outputTokens == 2)
-    #expect(!recorded.contains {
-      switch $0 {
-      case .responseText, .responseMetadata, .responseUsage: return true
-      default: return false
-      }
-    })
+    #expect(
+      !recorded.contains {
+        switch $0 {
+        case .responseText, .responseMetadata, .responseUsage: return true
+        default: return false
+        }
+      })
   }
 
   // MARK: - Terminal failures still used tokens
@@ -183,7 +185,9 @@ import Testing
     )
     let incomplete = try #require(error as? OpenAIError)
     #expect(incomplete == .incomplete(reason: "max_output_tokens"))
-    #expect(incomplete.details?.usage == OpenAIUsage(inputTokens: 20, outputTokens: 100, reasoningTokens: 60))
+    #expect(
+      incomplete.details?.usage
+        == OpenAIUsage(inputTokens: 20, outputTokens: 100, reasoningTokens: 60))
     #expect(incomplete.details?.cost == 30)
     #expect(incomplete.details?.responseID == "resp_i")
 

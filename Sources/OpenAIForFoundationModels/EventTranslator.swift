@@ -250,7 +250,8 @@ struct EventTranslator: Sendable {
 
     do {
       try await consume(events, state: &state, sink: sink)
-    } catch let failure as APIError where failure.usage != nil && Self.billsOnFailure(failure.kind) {
+    } catch let failure as APIError where failure.usage != nil && Self.billsOnFailure(failure.kind)
+    {
       // A refused or incomplete response still used tokens: report them
       // (and their price) once, then fail with them on the error.
       throw await failedStep(failure, state: &state, sink: sink)
@@ -395,7 +396,8 @@ struct EventTranslator: Sendable {
     call.receivedArguments = true
     if call.announced, let id = call.callID {
       await sink.emit(
-        .toolCallArguments(entryID: toolCallsEntryID, callID: id, name: call.name, fragment: fragment)
+        .toolCallArguments(
+          entryID: toolCallsEntryID, callID: id, name: call.name, fragment: fragment)
       )
     } else {
       call.buffered += fragment

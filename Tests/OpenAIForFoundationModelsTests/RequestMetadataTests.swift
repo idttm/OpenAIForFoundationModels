@@ -8,7 +8,9 @@ import Testing
 /// Item 5: per-request values through `metadata:` instead of new executors.
 @Suite struct RequestMetadataTests {
   @Test func metadataKeysOverrideTheModelValues() async throws {
-    let transport = ScriptedOpenAITransport(replies: [Fixture.textReply(["one"]), Fixture.textReply(["two"])])
+    let transport = ScriptedOpenAITransport(replies: [
+      Fixture.textReply(["one"]), Fixture.textReply(["two"]),
+    ])
     let session = LanguageModelSession(
       model: Fixture.model(
         transport: transport,
@@ -24,7 +26,8 @@ import Testing
         OpenAIRequestMetadata.reasoningEffort: "low",
       ]
     )
-    _ = try await session.respond(to: "Second", metadata: [OpenAIRequestMetadata.promptCacheKey: "   "])
+    _ = try await session.respond(
+      to: "Second", metadata: [OpenAIRequestMetadata.promptCacheKey: "   "])
 
     let bodies = await transport.requestBodies
     let first = try Fixture.object(bodies[0])
@@ -40,7 +43,8 @@ import Testing
   }
 
   @Test func aRequestEffortWinsOverAFixedOneAndIsClampedToTheModel() throws {
-    func effort(_ model: OpenAIModel, fixed: OpenAIReasoning?, requested: String) throws -> String? {
+    func effort(_ model: OpenAIModel, fixed: OpenAIReasoning?, requested: String) throws -> String?
+    {
       try RequestBuilder.build(
         from: Fixture.request(
           [Fixture.prompt("Hi")],
@@ -51,7 +55,8 @@ import Testing
         fixedReasoning: fixed
       ).request.reasoning?.effort?.rawValue
     }
-    #expect(try effort(OpenAIModel(id: "gpt-6-luna"), fixed: .effort(.high), requested: "none") == "none")
+    #expect(
+      try effort(OpenAIModel(id: "gpt-6-luna"), fixed: .effort(.high), requested: "none") == "none")
     // Astra takes neither `none` nor `minimal`: the nearest is `low`.
     #expect(try effort(OpenAIModel(id: "gpt-6-astra"), fixed: nil, requested: "none") == "low")
     #expect(try effort(OpenAIModel(id: "gpt-6-luna"), fixed: nil, requested: "off") == "none")
@@ -102,20 +107,25 @@ import Testing
     let rebuilt = OpenAILanguageModel(
       name: "gpt-6-luna",
       auth: .apiKey("k"),
-      requestOptions: OpenAIRequestOptions(stepPolicy: policy, pricing: OpenAIPricing { _, _ in nil })
+      requestOptions: OpenAIRequestOptions(
+        stepPolicy: policy, pricing: OpenAIPricing { _, _ in nil })
     )
     #expect(a.executorConfiguration != rebuilt.executorConfiguration)
   }
 
   @Test func aSharedHandleStillServesEveryRequest() async throws {
-    let scripted = ScriptedOpenAITransport(replies: [Fixture.textReply(["one"]), Fixture.textReply(["two"])])
+    let scripted = ScriptedOpenAITransport(replies: [
+      Fixture.textReply(["one"]), Fixture.textReply(["two"]),
+    ])
     let handle = OpenAITransportHandle(scripted)
     let options = OpenAIRequestOptions(retry: .disabled)
     let first = LanguageModelSession(
-      model: OpenAILanguageModel(name: "gpt-6-luna", auth: .apiKey("k"), transport: handle, requestOptions: options)
+      model: OpenAILanguageModel(
+        name: "gpt-6-luna", auth: .apiKey("k"), transport: handle, requestOptions: options)
     )
     let second = LanguageModelSession(
-      model: OpenAILanguageModel(name: "gpt-6-luna", auth: .apiKey("k"), transport: handle, requestOptions: options)
+      model: OpenAILanguageModel(
+        name: "gpt-6-luna", auth: .apiKey("k"), transport: handle, requestOptions: options)
     )
     #expect(try await first.respond(to: "A").content == "one")
     #expect(try await second.respond(to: "B").content == "two")

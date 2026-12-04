@@ -110,7 +110,10 @@ import Testing
     #expect(responses.allSatisfy { !$0.segments.isEmpty })
 
     let input = try Fixture.input(try #require(await transport.requestBodies.last))
-    #expect(Fixture.shape(input) == ["user", "function_call", "function_call", "function_call_output", "function_call_output"])
+    #expect(
+      Fixture.shape(input) == [
+        "user", "function_call", "function_call", "function_call_output", "function_call_output",
+      ])
     let calls = input.filter { $0["type"] as? String == "function_call" }
     #expect(calls.compactMap { $0["call_id"] as? String } == ["call_1", "call_2"])
     var results: [String: String] = [:]

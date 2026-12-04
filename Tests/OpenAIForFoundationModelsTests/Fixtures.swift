@@ -162,7 +162,8 @@ enum Fixture {
   ) -> String {
     let code = code.map(json) ?? "null"
     let param = param.map(json) ?? "null"
-    return #"{"error":{"message":\#(json(message)),"type":"\#(type)","param":\#(param),"code":\#(code)}}"#
+    return
+      #"{"error":{"message":\#(json(message)),"type":"\#(type)","param":\#(param),"code":\#(code)}}"#
   }
 
   static func object(_ body: Data) throws -> [String: Any] {
@@ -273,7 +274,8 @@ enum Fixture {
     encrypted: String? = "enc",
     model: String = "gpt-6-luna"
   ) -> ReplayableStep.Item {
-    .reasoning(item: ReplayableReasoning(id: id, encryptedContent: encrypted, summary: [], model: model))
+    .reasoning(
+      item: ReplayableReasoning(id: id, encryptedContent: encrypted, summary: [], model: model))
   }
 
   /// The reasoning records of a transcript.

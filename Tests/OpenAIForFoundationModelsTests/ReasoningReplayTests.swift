@@ -45,7 +45,8 @@ import Testing
       Fixture.textReply(["thought through"]),
       Fixture.textReply(["next turn"]),
     ])
-    let session = LanguageModelSession(model: Fixture.model(transport: transport), tools: [EchoTool()])
+    let session = LanguageModelSession(
+      model: Fixture.model(transport: transport), tools: [EchoTool()])
     let response = try await session.respond(to: "Think, then use the tool.")
     #expect(response.content == "thought through")
 
@@ -57,7 +58,8 @@ import Testing
           items: [
             .reasoning(
               item: ReplayableReasoning(
-                id: "rs_1", encryptedContent: "enc-1", summary: ["Plan the lookup."], model: "gpt-6-luna"
+                id: "rs_1", encryptedContent: "enc-1", summary: ["Plan the lookup."],
+                model: "gpt-6-luna"
               )
             ),
             .functionCall(id: "fc_call_r", callID: "call_r"),
@@ -73,7 +75,8 @@ import Testing
     #expect((first["reasoning"] as? [String: Any])?["summary"] == nil, "summaries are opt-in")
 
     let second = try Fixture.input(bodies[1])
-    #expect(Fixture.shape(second) == ["user", "reasoning", "function_call", "function_call_output"])
+    #expect(
+      Fixture.shape(second) == ["user", "reasoning", "function_call", "function_call_output"])
     #expect(
       try Fixture.jsonValue(second[1])
         == JSONValue.parsed(
@@ -85,7 +88,10 @@ import Testing
     // The next turn: the earlier step goes back plainly, without its ids.
     _ = try await session.respond(to: "And again.")
     let third = try Fixture.input(try #require(await transport.requestBodies.last))
-    #expect(Fixture.shape(third) == ["user", "function_call", "function_call_output", "assistant", "user"])
+    #expect(
+      Fixture.shape(third) == [
+        "user", "function_call", "function_call_output", "assistant", "user",
+      ])
     #expect(third[1]["id"] == nil)
   }
 
@@ -103,11 +109,15 @@ import Testing
       ]),
       Fixture.textReply(["done"]),
     ])
-    let session = LanguageModelSession(model: Fixture.model(transport: transport), tools: [EchoTool()])
+    let session = LanguageModelSession(
+      model: Fixture.model(transport: transport), tools: [EchoTool()])
     _ = try await session.respond(to: "Check it.")
 
     let second = try Fixture.input(try #require(await transport.requestBodies.last))
-    #expect(Fixture.shape(second) == ["user", "reasoning", "assistant", "function_call", "function_call_output"])
+    #expect(
+      Fixture.shape(second) == [
+        "user", "reasoning", "assistant", "function_call", "function_call_output",
+      ])
     #expect(
       try Fixture.jsonValue(second[2])
         == JSONValue.parsed(
@@ -161,7 +171,9 @@ import Testing
   @Test func anotherModelsReasoningIsNeverSent() throws {
     let entries: [Transcript.Entry] = [
       Fixture.prompt("Go"),
-      try Fixture.reasoning([Fixture.rs("rs_sol", model: "gpt-6-sol"), .functionCall(id: "fc_s", callID: "call_s")]),
+      try Fixture.reasoning([
+        Fixture.rs("rs_sol", model: "gpt-6-sol"), .functionCall(id: "fc_s", callID: "call_s"),
+      ]),
       try Fixture.calls(["call_s"], itemIDs: ["fc_s"]),
       Fixture.output("call_s", "v"),
     ]
@@ -190,7 +202,8 @@ import Testing
   @Test func reasoningWithoutACallOfItsStepIsNotSent() throws {
     let items = try input([
       Fixture.prompt("Use the tool"),
-      try Fixture.reasoning([Fixture.rs("rs_trimmed"), .functionCall(id: "fc_t", callID: "call_t")]),
+      try Fixture.reasoning([Fixture.rs("rs_trimmed"), .functionCall(id: "fc_t", callID: "call_t")]
+      ),
       try Fixture.calls(["call_t"], itemIDs: ["fc_t"]),
     ])
     #expect(!hasReasoning(items))
@@ -214,7 +227,9 @@ import Testing
   @Test func storedResponsesReplayReasoningByIDWithoutInclude() throws {
     let entries: [Transcript.Entry] = [
       Fixture.prompt("Go"),
-      try Fixture.reasoning([Fixture.rs("rs_s", encrypted: nil), .functionCall(id: "fc_s", callID: "call_s")]),
+      try Fixture.reasoning([
+        Fixture.rs("rs_s", encrypted: nil), .functionCall(id: "fc_s", callID: "call_s"),
+      ]),
       try Fixture.calls(["call_s"], itemIDs: ["fc_s"]),
       Fixture.output("call_s", "v"),
     ]
@@ -232,7 +247,8 @@ import Testing
   }
 
   @Test func summariesAreSentOnlyWhenRequested() throws {
-    let request = Fixture.request([Fixture.prompt("Hi")], contextOptions: ContextOptions(reasoningLevel: .moderate))
+    let request = Fixture.request(
+      [Fixture.prompt("Hi")], contextOptions: ContextOptions(reasoningLevel: .moderate))
     let plain = try RequestBuilder.build(from: request, model: luna).request
     #expect(plain.reasoning == ReasoningConfig(effort: .medium, summary: nil))
     let summarized = try RequestBuilder.build(
@@ -397,7 +413,8 @@ import Testing
       ),
       Fixture.textReply(["recovered"]),
     ])
-    let session = LanguageModelSession(model: Fixture.model(transport: transport), tools: [EchoTool()])
+    let session = LanguageModelSession(
+      model: Fixture.model(transport: transport), tools: [EchoTool()])
     let response = try await session.respond(to: "Go")
     #expect(response.content == "recovered")
 
@@ -440,7 +457,8 @@ import Testing
   @Test func supportedEffortsAndItemIDsAreReadFromTheMessage() {
     #expect(
       ReasoningCompatibility.supportedEfforts(
-        in: "Unsupported value: 'reasoning.effort' does not support 'none'. Supported values are: 'low', 'medium', 'high', and 'xhigh'."
+        in:
+          "Unsupported value: 'reasoning.effort' does not support 'none'. Supported values are: 'low', 'medium', 'high', and 'xhigh'."
       ) == [.low, .medium, .high, .xhigh]
     )
     #expect(ReasoningCompatibility.supportedEfforts(in: "Something else.").isEmpty)
@@ -449,6 +467,8 @@ import Testing
         "Item 'fc_123' of type 'function_call' was provided without its required 'reasoning' item: 'rs_456'."
       )
     )
-    #expect(!ReasoningCompatibility.namesReplayItem("Unsupported value: 'reasoning.effort' does not support 'minimal'."))
+    #expect(
+      !ReasoningCompatibility.namesReplayItem(
+        "Unsupported value: 'reasoning.effort' does not support 'minimal'."))
   }
 }

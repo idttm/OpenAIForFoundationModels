@@ -265,7 +265,8 @@ extension APIError {
   private static func firstInteger(in text: String, patterns: [String]) -> Int? {
     let range = NSRange(text.startIndex..<text.endIndex, in: text)
     for pattern in patterns {
-      guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+      guard
+        let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
         let match = expression.firstMatch(in: text, range: range),
         match.numberOfRanges > 1,
         let group = Range(match.range(at: 1), in: text),
@@ -277,8 +278,9 @@ extension APIError {
   }
 
   private static func header(_ name: String, in response: HTTPURLResponse) -> String? {
-    guard let raw = response.value(forHTTPHeaderField: name)?
-      .trimmingCharacters(in: .whitespaces), !raw.isEmpty
+    guard
+      let raw = response.value(forHTTPHeaderField: name)?
+        .trimmingCharacters(in: .whitespaces), !raw.isEmpty
     else { return nil }
     return raw
   }

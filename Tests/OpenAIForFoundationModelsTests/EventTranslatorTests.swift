@@ -109,7 +109,8 @@ struct EventTranslatorTests {
       }
     }
     #expect(fragments.joined() == #"{"timeZone":"America/Chicago"}"#)
-    guard case .toolCallMetadata("tools", "call_1", "current_time", let values) = recorded.last else {
+    guard case .toolCallMetadata("tools", "call_1", "current_time", let values) = recorded.last
+    else {
       Issue.record("expected the call's metadata last, got \(String(describing: recorded.last))")
       return
     }
@@ -124,7 +125,9 @@ struct EventTranslatorTests {
       #"{"type":"response.function_call_arguments.delta","item_id":"fc_9","output_index":0,"delta":"1}"}"#,
     ])
     let arguments = recorded.compactMap { event -> (String, String)? in
-      if case .toolCallArguments(_, let callID, _, let fragment) = event { return (callID, fragment) }
+      if case .toolCallArguments(_, let callID, _, let fragment) = event {
+        return (callID, fragment)
+      }
       return nil
     }
     // Never announced under the `fc_` item id or an empty name.
@@ -148,7 +151,10 @@ struct EventTranslatorTests {
     let step = try JSONDecoder().decode(ReplayableStep.self, from: Data(stored.jsonString.utf8))
     #expect(
       step.reasoning
-        == [ReplayableReasoning(id: "rs_1", encryptedContent: "opaque", summary: ["Why"], model: "gpt-5-mini")]
+        == [
+          ReplayableReasoning(
+            id: "rs_1", encryptedContent: "opaque", summary: ["Why"], model: "gpt-5-mini")
+        ]
     )
     #expect(!step.omitsHostedItems)
     // The no-delta fallback reads only message output text.

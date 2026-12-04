@@ -246,8 +246,9 @@ enum ReasoningCompatibility {
       return Correction(kind: .summary, request: adjusted)
     }
 
-    guard param.hasPrefix("reasoning") || message.contains("reasoning.effort")
-      || message.contains("reasoning_effort")
+    guard
+      param.hasPrefix("reasoning") || message.contains("reasoning.effort")
+        || message.contains("reasoning_effort")
     else { return nil }
     guard let reasoning = request.reasoning else { return nil }
 
@@ -408,7 +409,8 @@ final class LearnedReasoningLimits: Sendable {
       request.reasoning?.effort = nil
       if request.reasoning?.summary == nil { request.reasoning = nil }
     } else {
-      request.reasoning?.effort = ReasoningPolicy.wire(ReasoningPolicy.clamp(effort, supported: allowed))
+      request.reasoning?.effort = ReasoningPolicy.wire(
+        ReasoningPolicy.clamp(effort, supported: allowed))
     }
   }
 }

@@ -46,7 +46,8 @@ import Testing
       case .reply(let reply):
         let body = reply.body
         let response = HTTPURLResponse(
-          url: url, statusCode: reply.statusCode, httpVersion: "HTTP/1.1", headerFields: reply.headers
+          url: url, statusCode: reply.statusCode, httpVersion: "HTTP/1.1",
+          headerFields: reply.headers
         )!
         let stream = AsyncThrowingStream<UInt8, Error> { continuation in
           for byte in body { continuation.yield(byte) }
@@ -54,7 +55,8 @@ import Testing
         }
         return (stream, response)
       case .drop(let prefix, let error):
-        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!
+        let response = HTTPURLResponse(
+          url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!
         let stream = AsyncThrowingStream<UInt8, Error> { continuation in
           for byte in Data(prefix.utf8) { continuation.yield(byte) }
           continuation.finish(throwing: error)
@@ -92,11 +94,15 @@ import Testing
     }
   }
 
-  private static let rateLimited = Fixture.errorBody("Rate limit reached", type: "requests", code: "rate_limit_exceeded")
-  private static let unavailable = Fixture.errorBody("The server is overloaded", type: "server_error")
+  private static let rateLimited = Fixture.errorBody(
+    "Rate limit reached", type: "requests", code: "rate_limit_exceeded")
+  private static let unavailable = Fixture.errorBody(
+    "The server is overloaded", type: "server_error")
   private static let created =
-    #"data: {"type":"response.created","response":{"id":"resp_drop","model":"gpt-6-luna"}}"# + "\n\n"
-  private static let delta = #"data: {"type":"response.output_text.delta","delta":"partial"}"# + "\n\n"
+    #"data: {"type":"response.created","response":{"id":"resp_drop","model":"gpt-6-luna"}}"#
+    + "\n\n"
+  private static let delta =
+    #"data: {"type":"response.output_text.delta","delta":"partial"}"# + "\n\n"
 
   // MARK: - Retried
 
@@ -222,7 +228,9 @@ import Testing
     let transport = ScriptedOpenAITransport(replies: [
       .error(
         status: 429,
-        body: Fixture.errorBody("You exceeded your current quota.", type: "insufficient_quota", code: "insufficient_quota"),
+        body: Fixture.errorBody(
+          "You exceeded your current quota.", type: "insufficient_quota", code: "insufficient_quota"
+        ),
         headers: ["retry-after": "1"]
       ),
       Fixture.textReply(["must not be used"]),
@@ -268,7 +276,9 @@ import Testing
       Fixture.textReply(["must not be used"]),
     ])
     let session = makeSession(transport, retry: .disabled)
-    #expect(await failure(of: session) as? OpenAIError == .http(status: 503, message: "The server is overloaded"))
+    #expect(
+      await failure(of: session) as? OpenAIError
+        == .http(status: 503, message: "The server is overloaded"))
     #expect((await transport.requestBodies).count == 1)
   }
 
@@ -316,20 +326,31 @@ import Testing
     let server = APIError(kind: .server, message: "x", statusCode: 503)
     #expect(policy.delay(beforeRetry: 1, after: server, waited: 0, now: now, random: 0) == 0.5)
     #expect(policy.delay(beforeRetry: 2, after: server, waited: 0, now: now, random: 0) == 1.0)
-    let jittered = try #require(policy.delay(beforeRetry: 1, after: server, waited: 0, now: now, random: 1))
+    let jittered = try #require(
+      policy.delay(beforeRetry: 1, after: server, waited: 0, now: now, random: 1))
     #expect(abs(jittered - 0.4) < 1e-9)
     #expect(policy.delay(beforeRetry: 3, after: server, waited: 0, now: now, random: 0) == nil)
     #expect(policy.delay(beforeRetry: 1, after: server, waited: 11.8, now: now, random: 0) == nil)
 
     var limited = APIError(kind: .rateLimit, message: "x", statusCode: 429)
     limited.resetDate = now.addingTimeInterval(3)
-    let serverWait = try #require(policy.delay(beforeRetry: 1, after: limited, waited: 0, now: now, random: 0.9))
+    let serverWait = try #require(
+      policy.delay(beforeRetry: 1, after: limited, waited: 0, now: now, random: 0.9))
     #expect(abs(serverWait - 3) < 1e-6, "a server-named wait is exact, without jitter")
-    #expect(policy.delay(beforeRetry: 1, after: CancellationError(), waited: 0, now: now, random: 0) == nil)
-    #expect(policy.delay(beforeRetry: 1, after: URLError(.networkConnectionLost), waited: 0, now: now, random: 0) == 0.5)
-    #expect(policy.delay(beforeRetry: 1, after: URLError(.notConnectedToInternet), waited: 0, now: now, random: 0) == nil)
+    #expect(
+      policy.delay(beforeRetry: 1, after: CancellationError(), waited: 0, now: now, random: 0)
+        == nil)
+    #expect(
+      policy.delay(
+        beforeRetry: 1, after: URLError(.networkConnectionLost), waited: 0, now: now, random: 0)
+        == 0.5)
+    #expect(
+      policy.delay(
+        beforeRetry: 1, after: URLError(.notConnectedToInternet), waited: 0, now: now, random: 0)
+        == nil)
     let notImplemented = APIError(kind: .server, message: "x", statusCode: 501)
-    #expect(policy.delay(beforeRetry: 1, after: notImplemented, waited: 0, now: now, random: 0) == nil)
+    #expect(
+      policy.delay(beforeRetry: 1, after: notImplemented, waited: 0, now: now, random: 0) == nil)
   }
 
   @Test func retriesAreOnByDefaultAndPartOfTheExecutorKey() {

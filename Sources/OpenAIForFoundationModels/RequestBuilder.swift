@@ -340,16 +340,16 @@ enum RequestBuilder {
         )
 
       #if canImport(FoundationModels, _version: 2.1.14)
-      // `Transcript.Entry.data` exists from the 27.2 SDKs (FoundationModels
-      // 2.1.14); an older SDK compiles without this case.
-      case .data:
-        // A data entry is a value the model produced (`DataEntryRepresentable`),
-        // so its text joins the model response it belongs to, in order.
-        if let value = try dataEntryText(entry), !value.isEmpty {
-          step.inCurrentTurn = inCurrentTurn
-          step.texts.append(value)
-          step.hasDataEntry = true
-        }
+        // `Transcript.Entry.data` exists from the 27.2 SDKs (FoundationModels
+        // 2.1.14); an older SDK compiles without this case.
+        case .data:
+          // A data entry is a value the model produced (`DataEntryRepresentable`),
+          // so its text joins the model response it belongs to, in order.
+          if let value = try dataEntryText(entry), !value.isEmpty {
+            step.inCurrentTurn = inCurrentTurn
+            step.texts.append(value)
+            step.hasDataEntry = true
+          }
       #endif
 
       @unknown default:
