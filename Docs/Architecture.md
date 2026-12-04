@@ -16,7 +16,10 @@ LanguageModelSession
 
 `OpenAIAPI` has no Foundation Models dependency. It owns HTTP configuration,
 request encoding, response decoding, Models DTOs, semantic stream events, and
-SSE framing.
+SSE framing. Since 0.4.0 it is public (`OpenAIClient` and its prefixed
+request, response and error types; library product `OpenAIAPI`) and
+re-exported by `OpenAIForFoundationModels`. Its types carry an `OpenAI` prefix
+so an app's own names never become ambiguous.
 
 `OpenAIForFoundationModels` owns Apple-framework integration:
 
@@ -37,11 +40,13 @@ SSE framing.
   (the tool-calls entry for a tool round, so no empty response entry is
   created), with the host price from `OpenAIPricing` when one is set. The
   27.1 SDK exports `updateUsage`; 0.1.0's metadata-only workaround is gone,
-  though the `openai.usage.*` keys stay on the entry metadata.
+  though the `openai.usage.*` keys stay on the entry metadata. A step's
+  `url_citation`s (hosted web search) are recorded the same way, under
+  `openai.citations`.
 - The executor retries per `OpenAIRetryPolicy` while nothing reached the
   session, and corrects a rejected reasoning setting once.
 - `ErrorMapper` throws `LanguageModelError` wherever the SDK has a case, with
-  OpenAI's details in its metadata, and never lets package-internal wire
+  OpenAI's details in its metadata, and never lets the client's wire
   errors escape.
 
 ## Conversation state

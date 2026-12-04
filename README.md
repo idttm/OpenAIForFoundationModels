@@ -23,7 +23,10 @@ trademarks of their respective owners.
 
 ## What is included
 
-- `OpenAIAPI`: dependency-injectable Responses API and Models client
+- `OpenAIAPI`: a public, dependency-injectable Responses API and Models
+  client (`OpenAIClient`) for requests that are not a session: host-run
+  function tools, hosted web search with citations, and a request a host can
+  send itself (a background `URLSession` upload) and decode later
 - `OpenAIForFoundationModels`: `LanguageModel` and `LanguageModelExecutor`
 - Semantic SSE parsing for Responses events
 - Transcript mapping for developer, user, assistant, reasoning and
@@ -67,9 +70,22 @@ For a published release:
 dependencies: [
   .package(
     url: "https://github.com/idttm/OpenAIForFoundationModels.git",
-    from: "0.3.0"
+    from: "0.4.0"
   )
 ]
+```
+
+Then add a product to your target: `OpenAIForFoundationModels` for the
+Foundation Models bridge (it re-exports the client), or `OpenAIAPI` for the
+Responses client alone:
+
+```swift
+.target(
+  name: "MyApp",
+  dependencies: [
+    .product(name: "OpenAIForFoundationModels", package: "OpenAIForFoundationModels")
+  ]
+)
 ```
 
 Source and releases are published at
@@ -134,6 +150,20 @@ let result = try await session.respond(
   generating: Itinerary.self
 )
 ```
+
+With `builtInTools: [.webSearch]`, the sources the answer cites arrive with
+its usage, one per URL in order of first appearance:
+
+```swift
+let answer = try await session.respond(to: "What changed in the tide tables?")
+for citation in OpenAIUsageMetadata.citations(from: answer.usage) {
+  print(citation.url, citation.title ?? "", citation.range as Any)
+}
+```
+
+The same list is on the transcript's response entry
+(`OpenAIUsageMetadata.citations(from: response.metadata)`); an answer that
+cites nothing has no `OpenAIUsageMetadata.citations` key.
 
 ## Model catalog
 
@@ -332,6 +362,122 @@ the server’s wait); never after the first delta and never on cancellation.
 after `response.created`, while the model reasons silently or runs a hosted
 web search, is retried too, and OpenAI may bill the abandoned attempt; the
 step’s `OpenAIUsageMetadata.attempts` shows when that happened.
+
+## Without a session
+
+`OpenAIClient` sends one Responses request and returns the decoded response.
+Use it where a `LanguageModelSession` does not fit: function tools whose calls
+your code runs, a short completion without tools, a request with OpenAI's
+hosted web search. It is re-exported by `OpenAIForFoundationModels`; to use it
+alone, without Foundation Models, depend on the `OpenAIAPI` product and
+`import OpenAIAPI`.
+
+```swift
+import OpenAIAPI
+
+let client = OpenAIClient(configuration: .init(auth: .apiKey(apiKey)))
+
+let reply = try await client.send(
+  OpenAIResponseRequest(
+    model: "gpt-6-luna",
+    input: .text("Name three prime numbers."),
+    maxOutputTokens: 200
+  )
+)
+print(reply.outputText, reply.usage?.inputTokens ?? 0)
+```
+
+Host-run function tools: the calls come back in order; run them and send each
+call with its output in the next request.
+
+```swift
+let lookup = OpenAIFunctionTool(
+  name: "lookup_order",
+  description: "Looks up an order by number.",
+  parameters: [
+    "type": "object",
+    "properties": ["number": ["type": "string"]],
+    "required": ["number"],
+    "additionalProperties": false,
+  ]
+)
+var input: [OpenAIResponseInputItem] = [
+  .developer("Answer from the order system."),
+  .user("Where is order 1042?"),
+]
+var request = OpenAIResponseRequest(
+  model: "gpt-6-luna",
+  input: input,
+  tools: [.function(lookup)],
+  toolChoice: .auto
+)
+var response = try await client.send(request)
+while !response.functionCalls.isEmpty {
+  for call in response.functionCalls {
+    input.append(call.inputItem)
+    input.append(call.output(try await runTool(call.name, call.arguments)))
+  }
+  request.input = input
+  response = try await client.send(request)
+}
+print(response.outputText)
+```
+
+Hosted web search, with the answer's citations and the search's sources:
+
+```swift
+let searched = try await client.send(
+  OpenAIResponseRequest(
+    model: "gpt-6-luna",
+    input: .text("What changed in the tide tables this week?"),
+    tools: [
+      .configuredWebSearch(
+        OpenAIWebSearchOptions(
+          searchContextSize: .medium,
+          userLocation: .init(country: "GB", timezone: "Europe/London")
+        )
+      )
+    ],
+    include: ["web_search_call.action.sources"]
+  )
+)
+for citation in searched.citations {
+  print(citation.url, citation.title ?? "")
+}
+let sources = searched.output.compactMap(\.action).flatMap { $0.sources ?? [] }
+```
+
+A hosted tool this package does not model can be listed as raw JSON:
+`.raw(["type": "…", …])`.
+
+### Send it yourself
+
+When the operating system may suspend the app before a reply arrives, hand
+the request to a background `URLSession` and decode the reply after a
+relaunch. `urlRequest(for:)` returns exactly what `send` would send (URL,
+headers, body bytes); `decodeResponse` decodes the reply exactly as `send`
+would, errors included:
+
+```swift
+let urlRequest = try client.urlRequest(for: request)
+let bodyFile = FileManager.default.temporaryDirectory.appending(path: "request.json")
+try urlRequest.httpBody?.write(to: bodyFile)
+let task = backgroundSession.uploadTask(with: urlRequest, fromFile: bodyFile)
+task.resume()
+
+// Later, with the bytes and response the background session delivered:
+do {
+  let response = try OpenAIClient.decodeResponse(data, from: httpResponse)
+  print(response.outputText)
+} catch let error as OpenAIAPIError {
+  print(error.kind, error.statusCode ?? 0, error.requestID ?? "", error.retryAfterSeconds ?? 0)
+}
+```
+
+`decodeResponse(_:statusCode:headers:)` does the same from a status and
+headers you stored. `sendWithHTTPDetails(_:)` returns the response with the
+HTTP status and response headers, for a host behind a proxy. Request bodies
+are encoded with sorted keys: equal requests are equal bytes.
 
 ## Testing with a scripted transport
 

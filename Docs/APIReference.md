@@ -120,8 +120,9 @@ Keys for the `metadata:` of `respond` / `streamResponse`:
 
 ## `OpenAIHTTPTransport`
 
-The HTTP seam (`data(for:)`, `bytes(for:)`), carried in the executor
-configuration as an identity-hashed `OpenAITransportHandle`.
+The HTTP seam (`data(for:)`, `bytes(for:)`), declared in `OpenAIAPI` and
+shared by `OpenAIClient`, the executor and the catalog. The executor
+configuration carries it as an identity-hashed `OpenAITransportHandle`.
 `@_spi(Testing) ScriptedOpenAITransport` replays scripted replies and records
 request bodies.
 
@@ -206,6 +207,70 @@ applies its EXIF orientation, including mirrored orientations, to the encoded
 pixels. Strict schemas reject unsupported compositions such as `allOf`
 locally with `LanguageModelError.unsupportedGenerationGuide`, following the
 [Structured Outputs subset](https://developers.openai.com/api/docs/guides/structured-outputs).
+
+## `OpenAIClient` (module `OpenAIAPI`)
+
+The Responses client, without Foundation Models (product `OpenAIAPI`; also
+re-exported by `OpenAIForFoundationModels`).
+
+```swift
+OpenAIClient(configuration: OpenAIClient.Configuration, session: URLSession = .shared)
+OpenAIClient(configuration: OpenAIClient.Configuration, transport: any OpenAIHTTPTransport)
+
+func send(_: OpenAIResponseRequest, headers: [String: String] = [:]) async throws -> OpenAIResponse
+func sendWithHTTPDetails(_: OpenAIResponseRequest, headers: [String: String] = [:])
+  async throws -> OpenAIHTTPReply<OpenAIResponse>          // body, statusCode, headers, requestID
+func stream(_: OpenAIResponseRequest, headers: [String: String] = [:])
+  -> AsyncThrowingStream<OpenAIResponseStreamEvent, Error>
+func listModels(headers: [String: String] = [:]) async throws -> [OpenAIModelDescriptor]
+
+// Send it yourself (a background URLSession upload):
+func urlRequest(for: OpenAIResponseRequest, streaming: Bool = false,
+  headers: [String: String] = [:]) throws -> URLRequest
+static func decodeResponse(_: Data, from: HTTPURLResponse) throws -> OpenAIResponse
+static func decodeResponse(_: Data, statusCode: Int, headers: [String: String] = [:])
+  throws -> OpenAIResponse
+```
+
+`OpenAIClient.Configuration`: `auth` (`.apiKey(String)` or `.none`),
+`baseURL`, `organizationID`, `projectID`. Extra headers cannot replace the
+auth, account, `Content-Type` or `User-Agent` headers.
+
+`OpenAIResponseRequest`: `model`, `input` (`.text(String)` or
+`.items([OpenAIResponseInputItem])`), `instructions`, `tools`
+(`.function(OpenAIFunctionTool)`, `.webSearch`,
+`.configuredWebSearch(OpenAIWebSearchOptions)`, `.raw(JSONValue)`),
+`toolChoice` (`.auto`, `.none`, `.required`, `.function(name:)`,
+`.allowedTools`), `include`, `maxOutputTokens`, `maxToolCalls`, `reasoning`
+(`OpenAIReasoningConfig`: effort, summary), `store`, `temperature`, `topP`,
+`parallelToolCalls`, `text` (JSON mode or schema), `promptCacheKey`,
+`safetyIdentifier`, `metadata`. Encoded with sorted keys; unset fields are
+omitted.
+
+`OpenAIResponseInputItem`: `.message(role:content:)` (`system`, `developer`,
+`user`, `assistant`; text or `input_text` / `input_image` / `input_file`
+parts), `.functionCall`, `.functionCallOutput`, `.reasoning` (replayed
+`encrypted_content`), `.outputMessage`.
+
+`OpenAIResponse`: `id`, `status`, `incompleteDetails`, `model`, `output`
+(`OpenAIResponseOutputItem`: messages with `OpenAIResponseAnnotation`s,
+function calls, reasoning items, `web_search_call` items with their
+`OpenAIWebSearchAction`), `usage`, `error`; conveniences `outputText`,
+`functionCalls` (`OpenAIFunctionCall`) and `citations` (`OpenAICitation`:
+`url`, `title`, `range`; one per URL in order of first appearance).
+
+Errors are `OpenAIAPIError`: `kind`, `message`, `statusCode`, `code`, `type`,
+`param`, `requestID`, `retryAfterSeconds`, `resetDate`, `metadata`, `usage`.
+A `LanguageModelSession` never throws this type; it maps it to the errors
+below.
+
+## Citations on the session path
+
+With `builtInTools: [.webSearch]`, a step's `url_citation`s are recorded under
+`OpenAIUsageMetadata.citations` on its usage and response-entry metadata,
+next to the token counts. `OpenAIUsageMetadata.citations(from:)` reads them
+(from a `LanguageModelSession.Usage` or a metadata dictionary) as
+`[OpenAICitation]`. Absent when the answer cites nothing.
 
 ## `JSONValue`
 

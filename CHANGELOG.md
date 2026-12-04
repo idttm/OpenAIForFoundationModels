@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.4.0 — Unreleased
+
+The Responses client under the bridge becomes a public API, for requests that
+are not a `LanguageModelSession` turn: host-run function tools, a short
+completion, hosted web search with its citations, and a request a host sends
+itself (a background `URLSession` upload) and decodes later. With 0.3.0 code
+nothing changes: every existing test's request bodies are the same, byte for
+byte, and the bridge's behaviour is unchanged.
+
+### Added
+
+- `OpenAIClient` (module `OpenAIAPI`, now also a library product `OpenAIAPI`
+  with no Foundation Models dependency, and re-exported by
+  `OpenAIForFoundationModels`): `send(_:headers:)`, `stream(_:headers:)`,
+  `listModels(headers:)` and `sendWithHTTPDetails(_:headers:)`, which also
+  returns the HTTP status and response headers (`OpenAIHTTPReply`) for a host
+  behind a proxy. Configured with `OpenAIClient.Configuration` (auth, base
+  URL, organization and project); a configuration's description never
+  contains the key.
+- Send it yourself: `OpenAIClient.urlRequest(for:streaming:headers:)` returns
+  the exact `URLRequest` (URL, headers, body bytes) the client would send, and
+  `OpenAIClient.decodeResponse(_:from:)` /
+  `decodeResponse(_:statusCode:headers:)` decode a reply the host fetched
+  itself into the response or the same `OpenAIAPIError` `send` throws
+  (status, `code`, `type`, request id, retry-after).
+- `OpenAIResponseRequest`: plain-text input (`input: .text(…)`) or items,
+  `instructions`, `max_tool_calls`, `metadata`; `system` messages;
+  `input_file` content parts (`OpenAIInputFile.id`, `.data`, `.inline`); the
+  hosted web search tool with `search_context_size` and an approximate
+  `user_location` (`.configuredWebSearch(OpenAIWebSearchOptions)`); any other
+  tool entry as raw JSON (`.raw(JSONValue)`). Bodies stay sorted-key JSON with
+  every unset field omitted.
+- `OpenAIResponse`: `incompleteDetails`; message text annotations
+  (`OpenAIResponseAnnotation`: `url_citation` url, title, start and end
+  index); `web_search_call` items' `action` (query, and sources when the
+  request includes `web_search_call.action.sources`); conveniences
+  `outputText`, `functionCalls` (`OpenAIFunctionCall`, with `inputItem` and
+  `output(_:)` for the next request) and `citations` (`OpenAICitation`, one
+  per URL in order of first appearance); `usage.cachedInputTokens` and
+  `usage.reasoningTokens`.
+- Citations on the session path: with `builtInTools: [.webSearch]`, an
+  answer's `url_citation`s are recorded under `OpenAIUsageMetadata.citations`
+  on the step's usage and response entry metadata, read with
+  `OpenAIUsageMetadata.citations(from:)`. An answer that cites nothing has no
+  such key. A step with a hosted tool item is still never replayed.
+
+### Changed
+
+- The client's types are public under prefixed names, so importing the
+  package cannot make an app's own types ambiguous: `OpenAIClient.Configuration`
+  (was `Configuration`), `OpenAIAPIError` (`APIError`), `OpenAIResponseRequest`
+  (`ResponseRequest`), `OpenAIResponseInputItem`, `OpenAIMessageRole`,
+  `OpenAIInputContent`, `OpenAIInputContentPart`, `OpenAIResponseTool`,
+  `OpenAIFunctionTool` (`ToolDefinition`), `OpenAIToolChoice`,
+  `OpenAITextConfiguration`, `OpenAIResponseFormat`, `OpenAIReasoningConfig`,
+  `OpenAIResponse` (`ResponseObject`), `OpenAIResponseSummary`,
+  `OpenAIResponseOutputItem`, `OpenAIResponseContent`, `OpenAIResponseUsage`,
+  `OpenAIResponseStreamEvent` and `OpenAIModelDescriptor`. The old names were
+  never public.
+- `OpenAIHTTPTransport` is declared in `OpenAIAPI` (re-exported unchanged by
+  `OpenAIForFoundationModels`), so one transport serves a session, a catalog
+  and an `OpenAIClient`. Code that names it unqualified is unaffected.
+- The `User-Agent` names 0.4.0.
+
 ## 0.3.0 — 2026-12-03
 
 Three request options for agents with many tools on small models, and a fix
