@@ -15,6 +15,12 @@ import Foundation
 ///
 /// Request bodies are encoded with sorted keys, so equal requests are equal
 /// bytes (a prompt-cache prefix depends on it).
+///
+/// Every request path checks the configuration first
+/// (``Configuration/validate()``): an API key is sent only to OpenAI's API
+/// host over HTTPS, a relay only over HTTPS or to a loopback address. A
+/// refused configuration throws ``OpenAIEndpointError`` before a request is
+/// built or the transport is called.
 public struct OpenAIClient: Sendable {
   public let configuration: Configuration
   private let transport: any OpenAIHTTPTransport
@@ -45,6 +51,7 @@ public struct OpenAIClient: Sendable {
   public func listModels(
     headers: [String: String] = [:]
   ) async throws -> [OpenAIModelDescriptor] {
+    try configuration.validate()
     var request = URLRequest(url: configuration.baseURL.appending(path: "models"))
     request.httpMethod = "GET"
     applyHeaders(to: &request, extra: headers)
@@ -56,29 +63,86 @@ public struct OpenAIClient: Sendable {
 
   /// One non-streamed `POST /v1/responses`.
   ///
-  /// - Parameter headers: Extra headers (a proxy's own, for example). They
-  ///   cannot replace `Authorization`, the account headers, `Content-Type`
-  ///   or `User-Agent`, and control characters are removed.
-  /// - Throws: ``OpenAIAPIError`` for an HTTP error (with its status, `code`,
+  /// With ``Configuration/retryPolicy`` set, a retryable failure (a 429, a
+  /// 408 or 5xx, a connection that could not be opened or was lost) is sent
+  /// again under that policy's rule; by default the request is sent once.
+  ///
+  /// - Parameters:
+  ///   - headers: Extra headers (a proxy's own, for example). They cannot
+  ///     replace `Authorization`, the account headers, `Content-Type` or
+  ///     `User-Agent`, and control characters are removed.
+  ///   - deadline: When the whole call must end, retries and waits included:
+  ///     no attempt starts and no wait runs past it, and each attempt's
+  ///     `URLRequest.timeoutInterval` is cut to the time left. Past it, the
+  ///     last failure surfaces (a `URLError(.timedOut)` when no attempt
+  ///     could start).
+  /// - Throws: ``OpenAIEndpointError`` for a refused configuration (nothing
+  ///   sent); ``OpenAIAPIError`` for an HTTP error (with its status, `code`,
   ///   `type`, request id and retry-after), a transport error as is, or a
-  ///   `DecodingError` for a body that is not a response.
+  ///   `DecodingError` for a body that is not a response. With retries on,
+  ///   the error carries the attempt count: read it with
+  ///   ``attempts(of:)``.
   public func send(
     _ request: OpenAIResponseRequest,
-    headers: [String: String] = [:]
+    headers: [String: String] = [:],
+    deadline: Date? = nil
   ) async throws -> OpenAIResponse {
-    try await sendWithHTTPDetails(request, headers: headers).body
+    try await sendWithHTTPDetails(request, headers: headers, deadline: deadline).body
   }
 
-  /// ``send(_:headers:)``, also returning the HTTP status and response
-  /// headers, which a host behind a proxy may need. The headers are handed
-  /// over untouched and never logged.
+  /// ``send(_:headers:deadline:)``, also returning the HTTP status and
+  /// response headers, which a host behind a proxy may need. The headers are
+  /// handed over untouched; the reply's description shows only their names.
   public func sendWithHTTPDetails(
     _ request: OpenAIResponseRequest,
-    headers: [String: String] = [:]
+    headers: [String: String] = [:],
+    deadline: Date? = nil
   ) async throws -> OpenAIHTTPReply<OpenAIResponse> {
-    let (data, response) = try await transport.data(
-      for: try urlRequest(for: request, streaming: false, headers: headers)
-    )
+    let built = try urlRequest(for: request, streaming: false, headers: headers)
+    let policy = configuration.retryPolicy
+    guard policy.maxRetries > 0 || deadline != nil else {
+      return try await attempt(built)
+    }
+
+    let environment = policy.environment ?? .live
+    let counts = policy.maxRetries > 0
+    var attempts = 0
+    var waited: TimeInterval = 0
+    while true {
+      var attemptRequest = built
+      if let deadline {
+        let left = deadline.timeIntervalSince(environment.now())
+        guard left > 0 else {
+          throw Self.annotated(URLError(.timedOut), attempts: counts ? attempts : nil)
+        }
+        attemptRequest.timeoutInterval = min(built.timeoutInterval, left)
+      }
+      attempts += 1
+      do {
+        return try await attempt(attemptRequest)
+      } catch {
+        let now = environment.now()
+        guard
+          let wait = policy.delay(
+            beforeRetry: attempts,
+            after: error,
+            waited: waited,
+            now: now,
+            random: environment.random()
+          ),
+          deadline.map({ now.addingTimeInterval(wait) < $0 }) ?? true
+        else {
+          throw Self.annotated(error, attempts: counts ? attempts : nil)
+        }
+        // Cancellation ends the wait with CancellationError, never a retry.
+        try await environment.sleep(wait)
+        waited += wait
+      }
+    }
+  }
+
+  private func attempt(_ request: URLRequest) async throws -> OpenAIHTTPReply<OpenAIResponse> {
+    let (data, response) = try await transport.data(for: request)
     let http = response as? HTTPURLResponse
     return OpenAIHTTPReply(
       body: try Self.decode(data, response: response),
@@ -87,12 +151,48 @@ public struct OpenAIClient: Sendable {
     )
   }
 
+  /// The `userInfo` key under which a `URLError` from a retried call carries
+  /// its attempt count.
+  public static let attemptsUserInfoKey = "OpenAIClientAttempts"
+
+  /// How many HTTP attempts a call made before it threw `error`, when
+  /// retries were on (``Configuration/retryPolicy``): from
+  /// ``OpenAIAPIError/attempts``, or a `URLError`'s
+  /// ``attemptsUserInfoKey``. `nil` for a call without retries and for other
+  /// errors.
+  public static func attempts(of error: any Error) -> Int? {
+    switch error {
+    case let api as OpenAIAPIError:
+      return api.attempts
+    case let url as URLError:
+      return url.userInfo[attemptsUserInfoKey] as? Int
+    default:
+      return nil
+    }
+  }
+
+  private static func annotated(_ error: any Error, attempts: Int?) -> any Error {
+    guard let attempts else { return error }
+    switch error {
+    case var api as OpenAIAPIError:
+      api.attempts = attempts
+      return api
+    case let url as URLError:
+      var info = url.userInfo
+      info[attemptsUserInfoKey] = attempts
+      return URLError(url.code, userInfo: info)
+    default:
+      return error
+    }
+  }
+
   /// A streamed `POST /v1/responses`: every event, ending with
   /// ``OpenAIResponseStreamEvent/completed(_:)``.
   ///
-  /// The stream throws an ``OpenAIAPIError`` for an HTTP error, a failed,
-  /// refused or incomplete response, or a stream that ends before
-  /// `response.completed`.
+  /// The stream throws ``OpenAIEndpointError`` for a refused configuration
+  /// (before the transport is called), an ``OpenAIAPIError`` for an HTTP
+  /// error, a failed, refused or incomplete response, or a stream that ends
+  /// before `response.completed`. Streams are never retried.
   public func stream(
     _ request: OpenAIResponseRequest,
     headers: [String: String] = [:]
@@ -170,11 +270,15 @@ public struct OpenAIClient: Sendable {
   /// upload it with this request; decode the reply with
   /// ``decodeResponse(_:from:)``. Use `streaming: false` there: a stream's
   /// body is a series of events, not one response.
+  ///
+  /// - Throws: ``OpenAIEndpointError`` when the configuration may not be
+  ///   sent to its base URL (see ``Configuration/validate()``).
   public func urlRequest(
     for request: OpenAIResponseRequest,
     streaming: Bool = false,
     headers: [String: String] = [:]
   ) throws -> URLRequest {
+    try configuration.validate()
     var body = request
     body.stream = streaming
     var urlRequest = URLRequest(url: configuration.baseURL.appending(path: "responses"))
@@ -259,8 +363,10 @@ public struct OpenAIClient: Sendable {
     switch configuration.auth {
     case .apiKey(let key):
       request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-    case .none:
-      break
+    case .relay(let relayHeaders):
+      for (key, value) in HeaderSanitizer.sanitize(relayHeaders) {
+        request.setValue(value, forHTTPHeaderField: key)
+      }
     }
     if let organizationID = configuration.organizationID {
       request.setValue(organizationID, forHTTPHeaderField: "OpenAI-Organization")
@@ -306,6 +412,35 @@ public struct OpenAIHTTPReply<Body: Sendable>: Sendable {
 
   /// The `x-request-id` header.
   public var requestID: String? { header("x-request-id") }
+}
+
+extension OpenAIHTTPReply: CustomStringConvertible, CustomDebugStringConvertible,
+  CustomReflectable
+{
+  /// The status, the request id and the header names; never a header's
+  /// value (a relay's cookie, for example) or the body.
+  public var description: String {
+    let status = statusCode.map(String.init) ?? "nil"
+    let names = headers.keys.sorted { $0.lowercased() < $1.lowercased() }
+    return
+      "OpenAIHTTPReply(statusCode: \(status), requestID: \(requestID ?? "nil"), "
+      + "headerNames: [\(names.joined(separator: ", "))])"
+  }
+
+  public var debugDescription: String { description }
+
+  /// What `dump` and debuggers show: the same as ``description``.
+  public var customMirror: Mirror {
+    Mirror(
+      self,
+      children: [
+        "statusCode": statusCode as Any,
+        "requestID": requestID as Any,
+        "headerNames": headers.keys.sorted { $0.lowercased() < $1.lowercased() },
+      ],
+      displayStyle: .struct
+    )
+  }
 }
 
 extension OpenAIHTTPReply: Equatable where Body: Equatable {}

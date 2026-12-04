@@ -16,7 +16,9 @@ LanguageModelSession
 
 `OpenAIAPI` has no Foundation Models dependency. It owns HTTP configuration,
 request encoding, response decoding, Models DTOs, semantic stream events, and
-SSE framing. Since 0.4.0 it is public (`OpenAIClient` and its prefixed
+SSE framing, and the rules both paths share: where a key may be sent
+(`EndpointRule`, wrapped by `EndpointPolicy`), header sanitising, and the retry
+rule (`OpenAIRetryPolicy`). Since 0.4.0 it is public (`OpenAIClient` and its prefixed
 request, response and error types; library product `OpenAIAPI`) and
 re-exported by `OpenAIForFoundationModels`. Its types carry an `OpenAI` prefix
 so an app's own names never become ambiguous.

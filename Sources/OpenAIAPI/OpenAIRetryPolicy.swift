@@ -1,42 +1,42 @@
 import Foundation
-import OpenAIAPI
 
 /// When a failed request is sent again.
 ///
-/// A request is retried only while **nothing has reached the session yet**:
-/// no text, reasoning or tool-call event of the failed attempt was delivered.
-/// After the first one a failure surfaces unchanged, so output is never
-/// duplicated. Retried failures:
+/// One rule serves both paths: a `LanguageModelSession` turn (through the
+/// model's `retryPolicy`) and ``OpenAIClient``'s non-streamed calls (through
+/// ``OpenAIClient/Configuration/retryPolicy``, off unless the host sets one).
+///
+/// Retried failures:
 /// - HTTP 429 rate limits, honouring `retry-after-ms`, `retry-after` (seconds
 ///   or an HTTP date) or `x-ratelimit-reset-*` when the server sends one; a
-///   longer wait than ``maxServerDelay`` is not waited out, the request fails
-///   with `LanguageModelError.rateLimited` and its `resetDate`;
+///   longer wait than ``maxServerDelay`` is not waited out, the failure
+///   surfaces with its `resetDate`;
 /// - HTTP 408, 500, 502, 503 and 504, and a rate-limit, timeout or server
 ///   error reported inside a `200` stream before any content;
-/// - a connection that cannot be opened, or is lost before any content
-///   reached the session.
-///
-/// "Before any content" is not "before any work": a connection lost after
-/// `response.created`, while the model reasons silently (no summary) or runs
-/// a hosted web search, is retried, and OpenAI may bill the abandoned
-/// attempt's tokens. The step's ``OpenAIUsageMetadata/attempts`` says when
-/// that happened.
+/// - a connection that cannot be opened, or is lost before a reply.
 ///
 /// Never retried: other 4xx (bad requests, credentials, quota and billing —
 /// `insufficient_quota` arrives as a 429 and is not a rate limit — moderation),
 /// decoding failures, and cancellation (a cancelled backoff ends at once).
 ///
+/// On a session, a request is retried only while **nothing has reached the
+/// session yet**: no text, reasoning or tool-call event of the failed attempt
+/// was delivered, so output is never duplicated. "Before any content" is not
+/// "before any work": a connection lost after `response.created`, while the
+/// model reasons silently or runs a hosted web search, is retried, and OpenAI
+/// may bill the abandoned attempt's tokens; the step's usage metadata
+/// (`OpenAIUsageMetadata.attempts`) says when that happened, and every mapped
+/// error carries `OpenAIErrorMetadata.attempts`.
+///
 /// Waits grow exponentially from ``initialBackoff`` (capped by ``maxBackoff``,
 /// reduced by up to ``jitter``), and all waits of one request together stay
-/// within ``maxTotalWait``. Every attempt beyond the first is reported as
-/// ``OpenAIUsageMetadata/attempts`` on the step's usage and transcript entry,
-/// and every mapped error carries ``OpenAIErrorMetadata/attempts``.
+/// within ``maxTotalWait``.
 ///
-/// Separately from this policy, a request whose reasoning settings or
+/// Separately from this policy, a session request whose reasoning settings or
 /// replayed reasoning items the model rejects (an unsupported
 /// `reasoning.effort`, `reasoning.summary`, `include`, or an `rs_` / `fc_` /
 /// `msg_` item) is sent again with them corrected, at most two different
-/// corrections per request; see ``OpenAIReasoning``. ``disabled`` does not
+/// corrections per request (see `OpenAIReasoning`). ``disabled`` does not
 /// turn that off.
 public struct OpenAIRetryPolicy: Hashable, Sendable {
   /// Retries after the first attempt; `0` turns retries off.
@@ -56,7 +56,7 @@ public struct OpenAIRetryPolicy: Hashable, Sendable {
   public var maxTotalWait: TimeInterval
 
   /// Test hook: replaces sleeping, randomness and the clock.
-  var environment: RetryEnvironment?
+  package var environment: RetryEnvironment?
 
   public init(
     maxRetries: Int = 2,
@@ -91,7 +91,7 @@ extension OpenAIRetryPolicy {
   /// - Parameters:
   ///   - waited: Seconds already waited for this request.
   ///   - random: A value in `0..<1` that picks the jitter.
-  func delay(
+  package func delay(
     beforeRetry retry: Int,
     after error: any Error,
     waited: TimeInterval,
@@ -115,15 +115,15 @@ extension OpenAIRetryPolicy {
   }
 
   /// HTTP statuses worth another attempt.
-  static let retryableStatuses: Set<Int> = [408, 429, 500, 502, 503, 504]
+  package static let retryableStatuses: Set<Int> = [408, 429, 500, 502, 503, 504]
 
   /// Transport failures that happen before a response, where another
   /// connection may succeed.
-  static let retryableURLErrors: Set<URLError.Code> = [
+  package static let retryableURLErrors: Set<URLError.Code> = [
     .networkConnectionLost, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed,
   ]
 
-  static func isRetryable(_ error: any Error) -> Bool {
+  package static func isRetryable(_ error: any Error) -> Bool {
     switch error {
     case is CancellationError:
       return false
@@ -149,7 +149,7 @@ extension OpenAIRetryPolicy {
   }
 
   /// The wait the server asked for, in seconds from `now`.
-  static func serverDelay(for error: any Error, now: Date) -> TimeInterval? {
+  package static func serverDelay(for error: any Error, now: Date) -> TimeInterval? {
     guard let api = error as? APIError else { return nil }
     if let seconds = api.retryAfterSeconds { return max(0, seconds) }
     if let reset = api.resetDate { return max(0, reset.timeIntervalSince(now)) }
@@ -161,12 +161,12 @@ extension OpenAIRetryPolicy {
 
 /// Sleeping, randomness and the clock a retry loop uses. Identity-hashed so a
 /// policy carrying one still gives the executor configuration a stable key.
-final class RetryEnvironment: Hashable, Sendable {
-  let sleep: @Sendable (TimeInterval) async throws -> Void
-  let random: @Sendable () -> Double
-  let now: @Sendable () -> Date
+package final class RetryEnvironment: Hashable, Sendable {
+  package let sleep: @Sendable (TimeInterval) async throws -> Void
+  package let random: @Sendable () -> Double
+  package let now: @Sendable () -> Date
 
-  init(
+  package init(
     sleep: @escaping @Sendable (TimeInterval) async throws -> Void,
     random: @escaping @Sendable () -> Double = { Double.random(in: 0..<1) },
     now: @escaping @Sendable () -> Date = { Date() }
@@ -177,18 +177,11 @@ final class RetryEnvironment: Hashable, Sendable {
   }
 
   /// Real time: `Task.sleep`, which ends early with `CancellationError`.
-  static let live = RetryEnvironment(sleep: { seconds in
+  package static let live = RetryEnvironment(sleep: { seconds in
     guard seconds > 0 else { return try Task.checkCancellation() }
     try await Task.sleep(for: .seconds(seconds))
   })
 
-  static func == (lhs: RetryEnvironment, rhs: RetryEnvironment) -> Bool { lhs === rhs }
-  func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
-}
-
-/// A failure after `attempts` HTTP attempts; the executor maps the underlying
-/// error and records the attempt count on it.
-struct RetriedFailure: Error {
-  let underlying: any Error
-  let attempts: Int
+  package static func == (lhs: RetryEnvironment, rhs: RetryEnvironment) -> Bool { lhs === rhs }
+  package func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }

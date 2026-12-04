@@ -61,7 +61,8 @@ public struct OpenAIResponseOutputItem: Sendable, Hashable, Decodable {
   public var callID: String?
   /// Function calls: the function's name.
   public var name: String?
-  /// Function calls: the arguments as JSON text.
+  /// Function calls: the arguments as JSON text (arguments that arrive as a
+  /// JSON object are turned into its text, with sorted keys).
   public var arguments: String?
   /// Messages: the content parts (`output_text` with its annotations,
   /// `refusal`).
@@ -111,7 +112,16 @@ public struct OpenAIResponseOutputItem: Sendable, Hashable, Decodable {
     type = try c.decode(String.self, forKey: .type)
     callID = try c.decodeIfPresent(String.self, forKey: .callID)
     name = try c.decodeIfPresent(String.self, forKey: .name)
-    arguments = try c.decodeIfPresent(String.self, forKey: .arguments)
+    // Usually JSON text; arguments sent as a JSON value (an object) are kept
+    // as their JSON text with sorted keys, so the rest of the response still
+    // decodes.
+    if let text = try? c.decodeIfPresent(String.self, forKey: .arguments) {
+      arguments = text
+    } else if let value = try? c.decodeIfPresent(JSONValue.self, forKey: .arguments) {
+      arguments = value.sortedJSONText
+    } else {
+      arguments = nil
+    }
     // Content and summary shapes vary by item type; an unexpected shape must
     // not make the whole event undecodable.
     content = try? c.decodeIfPresent([OpenAIResponseContent].self, forKey: .content)

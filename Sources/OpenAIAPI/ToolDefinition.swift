@@ -1,8 +1,7 @@
 import Foundation
 
-/// A function tool for the OpenAI Responses API, strict unless `strict` is
-/// `false`. The host runs its calls: they arrive as
-/// ``OpenAIResponse/functionCalls`` and go back as
+/// A function tool for the OpenAI Responses API. The host runs its calls:
+/// they arrive as ``OpenAIResponse/functionCalls`` and go back as
 /// ``OpenAIResponseInputItem/functionCallOutput(callID:output:)``.
 public struct OpenAIFunctionTool: Sendable, Hashable, Codable {
   /// Always `"function"`.
@@ -10,13 +9,16 @@ public struct OpenAIFunctionTool: Sendable, Hashable, Codable {
   public var name: String
   public var description: String?
   public var parameters: JSONValue
-  public var strict: Bool
+  /// The `strict` flag as sent: `true` (the default of ``init``), `false`,
+  /// or `nil` for a tool whose entry has no `strict` key (the key is then not
+  /// written, and OpenAI applies its own default).
+  public var strict: Bool?
 
   public init(
     name: String,
     description: String?,
     parameters: JSONValue,
-    strict: Bool = true
+    strict: Bool? = true
   ) {
     self.type = "function"
     self.name = name

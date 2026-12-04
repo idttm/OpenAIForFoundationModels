@@ -215,16 +215,27 @@ public enum OpenAIResponseTool: Sendable, Hashable, Codable {
   /// does not model). Must be a JSON object with a `type`.
   case raw(JSONValue)
 
+  /// Decodes losslessly: an entry becomes a typed case only when that case
+  /// encodes back to the same JSON; anything else (an unknown hosted tool, a
+  /// field this package does not model, a malformed typed entry) is
+  /// ``raw(_:)``.
   public init(from decoder: Decoder) throws {
-    let probe = try decoder.container(keyedBy: TypeKey.self)
-    switch try probe.decode(String.self, forKey: .type) {
-    case "function":
-      self = .function(try OpenAIFunctionTool(from: decoder))
-    case "web_search":
-      let options = try OpenAIWebSearchOptions(from: decoder)
-      self = options == OpenAIWebSearchOptions() ? .webSearch : .configuredWebSearch(options)
+    let entry = try JSONValue(from: decoder)
+    let typed: OpenAIResponseTool?
+    switch entry {
+    case .object(let fields) where fields["type"] == .string("function"):
+      typed = (try? OpenAIFunctionTool(from: decoder)).map { .function($0) }
+    case .object(let fields) where fields["type"] == .string("web_search"):
+      typed = (try? OpenAIWebSearchOptions(from: decoder)).map { options in
+        options == OpenAIWebSearchOptions() ? .webSearch : .configuredWebSearch(options)
+      }
     default:
-      self = .raw(try JSONValue(from: decoder))
+      typed = nil
+    }
+    if let typed, JSONValue.encoded(typed) == entry {
+      self = typed
+    } else {
+      self = .raw(entry)
     }
   }
 

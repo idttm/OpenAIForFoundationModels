@@ -17,7 +17,6 @@ import Testing
     let client = OpenAIClient(
       configuration: .init(
         auth: .apiKey("sk-fixture"),
-        baseURL: URL(string: "https://proxy.example/v1")!,
         organizationID: "org_fixture",
         projectID: "proj_fixture"
       ),
@@ -40,7 +39,7 @@ import Testing
       #expect(sentRequest.httpBody == built.httpBody)
     }
 
-    #expect(builtPlain.url?.absoluteString == "https://proxy.example/v1/responses")
+    #expect(builtPlain.url?.absoluteString == "https://api.openai.com/v1/responses")
     #expect(builtPlain.httpMethod == "POST")
     #expect(builtPlain.value(forHTTPHeaderField: "Authorization") == "Bearer sk-fixture")
     #expect(builtPlain.value(forHTTPHeaderField: "OpenAI-Organization") == "org_fixture")
@@ -236,11 +235,15 @@ import Testing
     #expect(response.outputText == "H\u{E9}llo A. B. More A.")
     #expect(
       response.functionCalls == [
-        OpenAIFunctionCall(id: "fc_1", callID: "call_1", name: "lookup", arguments: #"{"q":"x"}"#)
+        OpenAIFunctionCall(
+          id: "fc_1", callID: "call_1", name: "lookup", arguments: #"{"q":"x"}"#,
+          status: "completed")
       ])
+    #expect(response.unfinishedFunctionCalls.isEmpty)
+    // Replayed without its fc_ item id (see ClientReviewFixTests).
     #expect(
       response.functionCalls.first?.inputItem
-        == .functionCall(id: "fc_1", callID: "call_1", name: "lookup", arguments: #"{"q":"x"}"#))
+        == .functionCall(id: nil, callID: "call_1", name: "lookup", arguments: #"{"q":"x"}"#))
     #expect(
       response.functionCalls.first?.output("42")
         == .functionCallOutput(callID: "call_1", output: "42"))
@@ -249,9 +252,15 @@ import Testing
     // past the earlier text ("Héllo A. B." is 11 scalars).
     #expect(
       response.citations == [
-        OpenAICitation(url: "https://example.com/a", title: "A", range: 6..<8),
-        OpenAICitation(url: "https://example.org/b", title: "B", range: 9..<11),
-        OpenAICitation(url: "https://example.net/c", title: nil, range: 12..<16),
+        OpenAICitation(
+          url: "https://example.com/a", title: "A", range: 6..<8,
+          startIndex: 6, endIndex: 8, textPartIndex: 0),
+        OpenAICitation(
+          url: "https://example.org/b", title: "B", range: 9..<11,
+          startIndex: 9, endIndex: 11, textPartIndex: 0),
+        OpenAICitation(
+          url: "https://example.net/c", title: nil, range: 12..<16,
+          startIndex: 1, endIndex: 5, textPartIndex: 1),
       ])
 
     let search = try #require(response.output.first { $0.type == "web_search_call" })

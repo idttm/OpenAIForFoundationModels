@@ -119,7 +119,10 @@ public enum OpenAIUsageMetadata {
   public static let totalTokens = "openai.usage.total_tokens"
   /// The sources this step's answer cites (hosted web search), one per URL
   /// in order of first appearance: an array of objects with `url`, and
-  /// `title`, `start_index`, `end_index` when OpenAI gave them. Absent when
+  /// `title`, `start_index`, `end_index` (``OpenAICitation/range``, in
+  /// Unicode scalars of the whole answer), `raw_start_index`,
+  /// `raw_end_index` and `text_part_index` (OpenAI's own offsets and their
+  /// text part) when there are any. Absent when
   /// the answer cites nothing. Read it with `citations(from:)`. Recorded like
   /// the token counts: on the step's entry metadata and its usage metadata.
   public static let citations = "openai.citations"
@@ -148,8 +151,20 @@ public enum OpenAIUsageMetadata {
       {
         range = lower..<upper
       }
-      return OpenAICitation(url: url, title: title, range: range)
+      return OpenAICitation(
+        url: url,
+        title: title,
+        range: range,
+        startIndex: integer(properties["raw_start_index"]),
+        endIndex: integer(properties["raw_end_index"]),
+        textPartIndex: integer(properties["text_part_index"])
+      )
     }
+  }
+
+  private static func integer(_ content: GeneratedContent?) -> Int? {
+    guard case .number(let value)? = content?.kind else { return nil }
+    return Int(exactly: value)
   }
 
   /// `citations` as the metadata value stored under ``citations``.
@@ -167,6 +182,15 @@ public enum OpenAIUsageMetadata {
             properties["start_index"] = GeneratedContent(range.lowerBound)
             properties["end_index"] = GeneratedContent(range.upperBound)
             keys += ["start_index", "end_index"]
+          }
+          let raw: [(String, Int?)] = [
+            ("raw_start_index", citation.startIndex),
+            ("raw_end_index", citation.endIndex),
+            ("text_part_index", citation.textPartIndex),
+          ]
+          for case (let key, let value?) in raw {
+            properties[key] = GeneratedContent(value)
+            keys.append(key)
           }
           return GeneratedContent(kind: .structure(properties: properties, orderedKeys: keys))
         }

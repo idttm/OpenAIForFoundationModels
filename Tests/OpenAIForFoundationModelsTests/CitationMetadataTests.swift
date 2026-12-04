@@ -22,8 +22,12 @@ import Testing
     #expect(response.content == "High tide is at 6. Low tide at noon.")
 
     let expected = [
-      OpenAICitation(url: "https://tides.example/high", title: "High tide", range: 0..<18),
-      OpenAICitation(url: "https://tides.example/low", title: "Low tide", range: 19..<36),
+      OpenAICitation(
+        url: "https://tides.example/high", title: "High tide", range: 0..<18,
+        startIndex: 0, endIndex: 18, textPartIndex: 0),
+      OpenAICitation(
+        url: "https://tides.example/low", title: "Low tide", range: 19..<36,
+        startIndex: 19, endIndex: 36, textPartIndex: 0),
     ]
     // On the usage metadata, like the token counts …
     #expect(OpenAIUsageMetadata.citations(from: response.usage) == expected)

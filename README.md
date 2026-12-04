@@ -387,8 +387,44 @@ let reply = try await client.send(
 print(reply.outputText, reply.usage?.inputTokens ?? 0)
 ```
 
+The client checks where a request goes before it builds or sends anything,
+with the same rule as a session: `.apiKey` is sent only to
+`https://api.openai.com`; a relay is a separate mode, `.relay(headers:)`, that
+sends the relay's own headers and no key from the package, over HTTPS (or
+plain HTTP to `localhost`, `127.0.0.1` or `::1`). `.none` is a relay with no
+headers. Anything else throws `OpenAIEndpointError`, and nothing is sent.
+
+```swift
+let relayed = OpenAIClient(
+  configuration: .init(
+    auth: .relay(headers: ["X-App-Token": relayToken]),
+    baseURL: URL(string: "https://api.example.com/openai/v1")!
+  )
+)
+```
+
+`send` and `sendWithHTTPDetails` send once by default. To retry a 429, a 408
+or 5xx, or a lost connection, set the same retry policy a session uses, and
+bound the whole call with a deadline if you need one (streams are never
+retried):
+
+```swift
+let patient = OpenAIClient(
+  configuration: .init(auth: .apiKey(apiKey), retryPolicy: .default)
+)
+do {
+  _ = try await patient.send(request, deadline: Date.now.addingTimeInterval(20))
+} catch {
+  print(OpenAIClient.attempts(of: error) ?? 1)
+}
+```
+
 Host-run function tools: the calls come back in order; run them and send each
-call with its output in the next request.
+call with its output in the next request. `functionCalls` holds only calls
+that are safe to run (a completed item in a `completed` response). When the
+response is `incomplete` or `failed`, a call may have cut-off arguments: it is
+in `unfinishedFunctionCalls` instead, so check the response's `status` before
+continuing.
 
 ```swift
 let lookup = OpenAIFunctionTool(
@@ -412,13 +448,19 @@ var request = OpenAIResponseRequest(
   toolChoice: .auto
 )
 var response = try await client.send(request)
-while !response.functionCalls.isEmpty {
+while response.status == "completed", !response.functionCalls.isEmpty {
   for call in response.functionCalls {
+    // call_id, name and arguments; no item id, so OpenAI never needs the
+    // reasoning item that id belongs to.
     input.append(call.inputItem)
     input.append(call.output(try await runTool(call.name, call.arguments)))
   }
   request.input = input
   response = try await client.send(request)
+}
+guard response.status == "completed" else {
+  // incomplete or failed: never run response.unfinishedFunctionCalls.
+  throw StopReason.unfinished(response.incompleteDetails?.reason)
 }
 print(response.outputText)
 ```
@@ -442,13 +484,22 @@ let searched = try await client.send(
   )
 )
 for citation in searched.citations {
-  print(citation.url, citation.title ?? "")
+  // range: Unicode scalars of searched.outputText, nil unless it fits its part.
+  print(citation.url, citation.title ?? "", citation.range as Any)
 }
 let sources = searched.output.compactMap(\.action).flatMap { $0.sources ?? [] }
 ```
 
 A hosted tool this package does not model can be listed as raw JSON:
-`.raw(["type": "…", …])`.
+`.raw(["type": "…", …])`. A decoded request keeps every tool entry exactly:
+one that a typed case cannot represent stays `.raw`.
+
+Citation ranges count Unicode scalars of `outputText`. Which unit OpenAI's
+`start_index` / `end_index` count in is not verified here, so each citation
+also carries them as sent (`startIndex`, `endIndex`) with the index of the
+text part they belong to (`textPartIndex`); a range that does not fit its own
+part is `nil`. A context-length `OpenAIAPIError` carries `contextWindow` and
+`contextTokenCount` when OpenAI's message states them.
 
 ### Send it yourself
 
@@ -476,8 +527,9 @@ do {
 
 `decodeResponse(_:statusCode:headers:)` does the same from a status and
 headers you stored. `sendWithHTTPDetails(_:)` returns the response with the
-HTTP status and response headers, for a host behind a proxy. Request bodies
-are encoded with sorted keys: equal requests are equal bytes.
+HTTP status and response headers, for a host behind a proxy; printing that
+reply shows the status, request id and header names, never header values.
+Request bodies are encoded with sorted keys: equal requests are equal bytes.
 
 ## Testing with a scripted transport
 
@@ -501,8 +553,8 @@ let body = try await transport.requestJSON(at: 0)
 ## Authentication and privacy
 
 Direct API-key mode is for development. It only permits
-`https://api.openai.com` and protects authorization and account-scoping
-headers from per-request overrides.
+`https://api.openai.com`, on a session and on `OpenAIClient` alike, and
+protects authorization and account-scoping headers from per-request overrides.
 
 ```swift
 .apiKey(apiKey)

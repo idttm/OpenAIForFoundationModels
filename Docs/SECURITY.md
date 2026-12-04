@@ -6,7 +6,8 @@ An API key embedded in an iOS or macOS binary can be extracted. Direct
 `.apiKey` mode exists for development and internal tools, not as an end-user
 authentication design.
 
-For a shipping app, use `.proxied` and a relay that:
+For a shipping app, use `.proxied` (on `OpenAIClient`, `.relay(headers:)`)
+and a relay that:
 
 - authenticates the app user;
 - owns the OpenAI credential server-side;
@@ -21,6 +22,12 @@ Direct keys may only be sent to an HTTPS URL whose exact host is
 
 Relay URLs may use HTTPS on any host. Plain HTTP is allowed only for localhost,
 127.0.0.1, or ::1 during local development.
+
+The same rule binds the session path (`AuthMode`) and `OpenAIClient`
+(`OpenAIClient.Configuration.Auth`): every client request path checks it
+before a request is built or sent, and throws `OpenAIEndpointError` when it
+fails. `OpenAIClient`'s `.none` is a relay without headers and follows the
+relay rule.
 
 ## Header policy
 

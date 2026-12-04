@@ -51,6 +51,10 @@ public struct OpenAIAPIError: Error, Sendable, Hashable, Codable {
   /// The host's price for ``usage``. Set only by the Foundation Models bridge
   /// (from its pricing hook); `nil` from ``OpenAIClient``.
   public var cost: Double?
+  /// HTTP attempts ``OpenAIClient`` made before this error surfaced, when
+  /// its ``OpenAIClient/Configuration/retryPolicy`` allows retries; `nil`
+  /// otherwise.
+  public var attempts: Int?
 
   public init(
     kind: Kind,
@@ -241,6 +245,21 @@ extension APIError {
     }
     guard number.isEmpty, sawUnit, total.isFinite else { return nil }
     return total
+  }
+
+  /// The model's context window in tokens, read from a context-length
+  /// error's message ("maximum context length is 128000 tokens"); `nil` when
+  /// the message does not say it. Parsed from text, so a reworded message
+  /// gives `nil`, never a wrong number.
+  public var contextWindow: Int? {
+    contextNumbers.flatMap { $0.contextSize > 0 ? $0.contextSize : nil }
+  }
+
+  /// The tokens the request needed, read from a context-length error's
+  /// message ("resulted in 130000 tokens"); `nil` when the message does not
+  /// say it.
+  public var contextTokenCount: Int? {
+    contextNumbers.flatMap { $0.tokenCount > 0 ? $0.tokenCount : nil }
   }
 
   /// `(contextSize, tokenCount)` read from OpenAI's context-window message

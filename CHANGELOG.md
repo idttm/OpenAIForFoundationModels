@@ -18,7 +18,20 @@ byte, and the bridge's behaviour is unchanged.
   returns the HTTP status and response headers (`OpenAIHTTPReply`) for a host
   behind a proxy. Configured with `OpenAIClient.Configuration` (auth, base
   URL, organization and project); a configuration's description never
-  contains the key.
+  contains the key or a relay header's value.
+- One endpoint rule for the client and the session path: `.apiKey` is sent
+  only to `https://api.openai.com`; `.relay(headers:)` sends the relay's own
+  headers (sanitised like `AuthMode.proxied`) and no key, over HTTPS or plain
+  HTTP to loopback; `.none` is a relay without headers. `send`,
+  `sendWithHTTPDetails`, `stream`, `listModels` and `urlRequest(for:)` check
+  it first and throw `OpenAIEndpointError` without sending anything;
+  `Configuration.validate()` checks it up front.
+- Opt-in retries for `send` and `sendWithHTTPDetails`:
+  `Configuration.retryPolicy` takes the session's `OpenAIRetryPolicy`
+  (default `.disabled`, one attempt), and `deadline:` bounds the whole call.
+  With retries on, the error carries the attempt count
+  (`OpenAIAPIError.attempts`, `OpenAIClient.attempts(of:)`). Streams are not
+  retried.
 - Send it yourself: `OpenAIClient.urlRequest(for:streaming:headers:)` returns
   the exact `URLRequest` (URL, headers, body bytes) the client would send, and
   `OpenAIClient.decodeResponse(_:from:)` /
@@ -40,6 +53,25 @@ byte, and the bridge's behaviour is unchanged.
   `output(_:)` for the next request) and `citations` (`OpenAICitation`, one
   per URL in order of first appearance); `usage.cachedInputTokens` and
   `usage.reasoningTokens`.
+- `functionCalls` returns only calls safe to run: a completed item (or one
+  without a status) in a `completed` response. The calls of an `incomplete`
+  or `failed` response, or whose item is unfinished, are in
+  `unfinishedFunctionCalls`. A `function_call` without a `call_id` is never
+  given one and is in neither list. Arguments sent as a JSON object decode
+  as its text with sorted keys instead of failing the whole response.
+  `OpenAIFunctionCall.inputItem` replays `call_id`, name and arguments
+  without the `fc_` item id.
+- `OpenAICitation.range` counts Unicode scalars of `outputText`, is checked
+  against its own text part and shifted with checked arithmetic (a span that
+  does not fit is `nil`); `startIndex`, `endIndex` and `textPartIndex` give
+  OpenAI's offsets as sent and the part they index. OpenAI's own unit is not
+  verified by this package.
+- Requests decode losslessly: a tool entry a typed case cannot reproduce
+  stays `.raw`; `OpenAIFunctionTool.strict` is optional (`nil` writes no
+  key).
+- `OpenAIAPIError.contextWindow` and `contextTokenCount` for a context-length
+  error whose message states them. `OpenAIHTTPReply` prints its status,
+  request id and header names, never header values.
 - Citations on the session path: with `builtInTools: [.webSearch]`, an
   answer's `url_citation`s are recorded under `OpenAIUsageMetadata.citations`
   on the step's usage and response entry metadata, read with
@@ -62,6 +94,10 @@ byte, and the bridge's behaviour is unchanged.
 - `OpenAIHTTPTransport` is declared in `OpenAIAPI` (re-exported unchanged by
   `OpenAIForFoundationModels`), so one transport serves a session, a catalog
   and an `OpenAIClient`. Code that names it unqualified is unaffected.
+- `OpenAIRetryPolicy` is declared in `OpenAIAPI` too (re-exported), so the
+  client and a session share one retry rule. Code that names it unqualified
+  is unaffected; the spelling `OpenAIForFoundationModels.OpenAIRetryPolicy`
+  no longer resolves.
 - The `User-Agent` names 0.4.0.
 
 ## 0.3.0 — 2026-12-03

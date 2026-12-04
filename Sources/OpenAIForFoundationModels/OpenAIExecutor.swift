@@ -239,3 +239,10 @@ public struct OpenAIExecutor: LanguageModelExecutor {
     }
   }
 }
+
+/// A failure after `attempts` HTTP attempts; the executor maps the underlying
+/// error and records the attempt count on it.
+struct RetriedFailure: Error {
+  let underlying: any Error
+  let attempts: Int
+}

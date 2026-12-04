@@ -217,8 +217,10 @@ re-exported by `OpenAIForFoundationModels`).
 OpenAIClient(configuration: OpenAIClient.Configuration, session: URLSession = .shared)
 OpenAIClient(configuration: OpenAIClient.Configuration, transport: any OpenAIHTTPTransport)
 
-func send(_: OpenAIResponseRequest, headers: [String: String] = [:]) async throws -> OpenAIResponse
-func sendWithHTTPDetails(_: OpenAIResponseRequest, headers: [String: String] = [:])
+func send(_: OpenAIResponseRequest, headers: [String: String] = [:], deadline: Date? = nil)
+  async throws -> OpenAIResponse
+func sendWithHTTPDetails(_: OpenAIResponseRequest, headers: [String: String] = [:],
+  deadline: Date? = nil)
   async throws -> OpenAIHTTPReply<OpenAIResponse>          // body, statusCode, headers, requestID
 func stream(_: OpenAIResponseRequest, headers: [String: String] = [:])
   -> AsyncThrowingStream<OpenAIResponseStreamEvent, Error>
@@ -230,11 +232,29 @@ func urlRequest(for: OpenAIResponseRequest, streaming: Bool = false,
 static func decodeResponse(_: Data, from: HTTPURLResponse) throws -> OpenAIResponse
 static func decodeResponse(_: Data, statusCode: Int, headers: [String: String] = [:])
   throws -> OpenAIResponse
+static func attempts(of: any Error) -> Int?                // with retries on
 ```
 
-`OpenAIClient.Configuration`: `auth` (`.apiKey(String)` or `.none`),
-`baseURL`, `organizationID`, `projectID`. Extra headers cannot replace the
-auth, account, `Content-Type` or `User-Agent` headers.
+`OpenAIClient.Configuration`: `auth`, `baseURL`, `organizationID`,
+`projectID`, `retryPolicy` (`OpenAIRetryPolicy`, default `.disabled`);
+`validate()` throws `OpenAIEndpointError` for a pairing the client refuses.
+Extra headers cannot replace the auth, account, `Content-Type` or
+`User-Agent` headers.
+
+- `.apiKey(String)` sends `Authorization: Bearer …` and only to
+  `https://api.openai.com` (`EndpointPolicy`'s rule).
+- `.relay(headers:)` sends no key from the package: the relay's headers,
+  sanitised like `AuthMode.proxied`'s, to an HTTPS base URL or plain HTTP on
+  loopback. `.none` is `.relay(headers: [:])`.
+- Every request path (`send*`, `stream`, `listModels`, `urlRequest(for:)`)
+  validates first; a refused configuration sends nothing.
+
+Retries (`send`, `sendWithHTTPDetails` only): the session's rule — 408, 429,
+500, 502, 503, 504 and a lost connection, `retry-after` honoured up to
+`maxServerDelay`, exponential backoff, `maxRetries`, `maxTotalWait`.
+`deadline` ends the whole call: no attempt or wait runs past it. With
+retries on, the error carries the attempt count (`OpenAIAPIError.attempts`,
+or `OpenAIClient.attemptsUserInfoKey` in a `URLError`'s `userInfo`).
 
 `OpenAIResponseRequest`: `model`, `input` (`.text(String)` or
 `.items([OpenAIResponseInputItem])`), `instructions`, `tools`
@@ -252,15 +272,34 @@ omitted.
 parts), `.functionCall`, `.functionCallOutput`, `.reasoning` (replayed
 `encrypted_content`), `.outputMessage`.
 
+Tools decode losslessly: an entry becomes a typed case only when that case
+encodes back to the same JSON, otherwise it stays `.raw`.
+`OpenAIFunctionTool.strict` is `Bool?`: `nil` writes no `strict` key.
+
 `OpenAIResponse`: `id`, `status`, `incompleteDetails`, `model`, `output`
 (`OpenAIResponseOutputItem`: messages with `OpenAIResponseAnnotation`s,
 function calls, reasoning items, `web_search_call` items with their
 `OpenAIWebSearchAction`), `usage`, `error`; conveniences `outputText`,
-`functionCalls` (`OpenAIFunctionCall`) and `citations` (`OpenAICitation`:
-`url`, `title`, `range`; one per URL in order of first appearance).
+`functionCalls`, `unfinishedFunctionCalls` and `citations`.
+
+- `functionCalls` (`OpenAIFunctionCall`: `id`, `callID`, `name`,
+  `arguments`, `status`): only calls safe to run, a completed item (or one
+  without a status) in a `completed` response, in order. A call of an
+  `incomplete` or `failed` response, or whose item is not completed, is in
+  `unfinishedFunctionCalls`. A `function_call` without a `call_id` is in
+  neither. Arguments sent as a JSON object become its text with sorted keys.
+  `inputItem` replays `call_id`, name and arguments, without the item id.
+- `citations` (`OpenAICitation`): `url`, `title`, `range` (Unicode scalars of
+  `outputText`; `nil` unless the span fits its own text part), and as sent:
+  `startIndex`, `endIndex`, `textPartIndex` (the position of the
+  `output_text` part they index). OpenAI's own unit is not verified by this
+  package. One per URL in order of first appearance.
 
 Errors are `OpenAIAPIError`: `kind`, `message`, `statusCode`, `code`, `type`,
-`param`, `requestID`, `retryAfterSeconds`, `resetDate`, `metadata`, `usage`.
+`param`, `requestID`, `retryAfterSeconds`, `resetDate`, `metadata`, `usage`,
+`attempts` (with client retries on), and for a context-length error
+`contextWindow` and `contextTokenCount` when the message states them.
+`OpenAIHTTPReply` prints its status, request id and header names only.
 A `LanguageModelSession` never throws this type; it maps it to the errors
 below.
 
