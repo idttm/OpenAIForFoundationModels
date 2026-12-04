@@ -67,7 +67,7 @@ For a published release:
 dependencies: [
   .package(
     url: "https://github.com/idttm/OpenAIForFoundationModels.git",
-    from: "0.2.1"
+    from: "0.3.0"
   )
 ]
 ```
