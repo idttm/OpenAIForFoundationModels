@@ -3,7 +3,8 @@ import FoundationModels
 import OpenAIAPI
 
 /// How an ``OpenAILanguageModel`` shapes and sends its requests: retries, a
-/// per-step policy, a host price for usage, and reasoning summaries.
+/// per-step policy, a host price for usage, reasoning summaries, and how
+/// function tools are listed.
 ///
 /// ```swift
 /// // Created once and reused: policies and prices are equal only by
@@ -42,17 +43,70 @@ public struct OpenAIRequestOptions: Hashable, Sendable {
   /// none: OpenAI only returns summaries to verified organizations, and an
   /// unverified one may be refused.
   public var reasoningSummary: OpenAIReasoning.Summary?
+  /// Whether function tools are sent as strict tools. Default `true`: every
+  /// function tool carries `"strict": true`, and its parameter schema is
+  /// rewritten for strict mode (every optional property becomes nullable and
+  /// is listed in `required`, every object gets
+  /// `"additionalProperties": false`), so the model writes every optional
+  /// argument, as `null` when it has no value.
+  ///
+  /// `false` sends `"strict": false` and the parameter schema as the tool
+  /// declares it: optional properties stay optional (not nullable, not
+  /// `required`), and `additionalProperties` appears only where the
+  /// declaration has it. The tool definitions are smaller and the model may
+  /// leave optional arguments out; OpenAI no longer guarantees that the
+  /// arguments match the schema, and Foundation Models still decodes them
+  /// into the tool's `Arguments` (an argument that does not decode fails the
+  /// tool call). Structured Outputs (`text.format`) stay strict either way.
+  public var strictFunctionTools: Bool
+  /// Whether a request whose step may call no tool still lists the tools.
+  /// Default `false`: a step decided as ``OpenAIStepDecision/Tools/none``
+  /// (or ``OpenAIStepDecision/Tools/only(_:)`` with nothing callable left)
+  /// sends neither `tools` nor `tool_choice`. Tools are part of the prompt
+  /// OpenAI caches, so that request no longer shares the earlier steps'
+  /// prefix and its input is billed largely uncached.
+  ///
+  /// `true` sends the same `tools` (every enabled function tool and built-in
+  /// tool) and `parallel_tool_calls` as a step with ``OpenAIStepDecision/Tools/all``,
+  /// with `tool_choice: "none"`: the prefix stays cacheable and the model
+  /// still cannot call a tool. A step's own ``OpenAIStepDecision/toolChoice``
+  /// is ignored on such a request. When the model cannot take function tools
+  /// (or a tool cannot be converted), the request sends no tools, as with
+  /// `false`.
+  public var listsToolsOnToolFreeSteps: Bool
+  /// How a step decided as ``OpenAIStepDecision/Tools/only(_:)`` narrows the
+  /// callable tools. Default `false`: every enabled tool stays listed in
+  /// `tools` and calls are restricted with
+  /// `tool_choice: {"type": "allowed_tools", …}`, so the request's prefix
+  /// (and OpenAI's prompt cache) is the same from step to step.
+  ///
+  /// `true` lists only the callable function tools (and built-in tools) in
+  /// `tools` and sends no `allowed_tools`: the model never sees a tool it
+  /// may not call, which helps a small model that otherwise keeps reaching
+  /// for one, but every change of the callable set changes the prompt
+  /// prefix, so such a request reuses less of OpenAI's prompt cache.
+  /// `tool_choice` is then sent as with every tool callable:
+  /// ``OpenAIStepDecision/ToolChoice/fromGenerationOptions`` follows
+  /// `GenerationOptions.toolCallingMode`, and a named function that is not
+  /// callable falls back to it.
+  public var removesUncallableTools: Bool
 
   public init(
     retry: OpenAIRetryPolicy = .default,
     stepPolicy: OpenAIStepPolicy? = nil,
     pricing: OpenAIPricing? = nil,
-    reasoningSummary: OpenAIReasoning.Summary? = nil
+    reasoningSummary: OpenAIReasoning.Summary? = nil,
+    strictFunctionTools: Bool = true,
+    listsToolsOnToolFreeSteps: Bool = false,
+    removesUncallableTools: Bool = false
   ) {
     self.retry = retry
     self.stepPolicy = stepPolicy
     self.pricing = pricing
     self.reasoningSummary = reasoningSummary
+    self.strictFunctionTools = strictFunctionTools
+    self.listsToolsOnToolFreeSteps = listsToolsOnToolFreeSteps
+    self.removesUncallableTools = removesUncallableTools
   }
 
   public static let `default` = OpenAIRequestOptions()

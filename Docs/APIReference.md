@@ -36,6 +36,80 @@ override).
 - `pricing: OpenAIPricing?` — `(model, OpenAIUsage) -> Double?`; cost per step
   and per turn in `OpenAIUsageMetadata`.
 - `reasoningSummary: OpenAIReasoning.Summary?` — `reasoning.summary`, opt-in.
+- `strictFunctionTools: Bool` — strict function tools (default `true`).
+- `listsToolsOnToolFreeSteps: Bool` — a step that may call no tool still
+  lists the tools, with `tool_choice: "none"` (default `false`).
+- `removesUncallableTools: Bool` — a narrowed step lists only its callable
+  tools instead of using `allowed_tools` (default `false`).
+
+### Tool listing options
+
+All three are off by default; with the defaults every request is the same as
+in 0.2.0. Each one trades something, so turn one on when you measured the
+problem it solves.
+
+```swift
+let options = OpenAIRequestOptions(
+  stepPolicy: policy,
+  strictFunctionTools: false,
+  listsToolsOnToolFreeSteps: true,
+  removesUncallableTools: true
+)
+```
+
+**`strictFunctionTools`**
+
+- `true` (default) sends every function tool with `"strict": true` and its
+  parameter schema rewritten for strict mode: every optional property becomes
+  `anyOf: [<schema>, {"type": "null"}]` and is listed in `required`, and every
+  object gets `"additionalProperties": false`. OpenAI guarantees that the
+  arguments match the schema, and the model writes every optional argument,
+  as `null` when it has no value.
+- `false` sends `"strict": false` and the schema as the tool declares it:
+  optional properties are neither nullable nor `required`, and
+  `additionalProperties` appears only where the declaration has it.
+- When to use it: tools with many optional parameters, where the strict
+  rewrite makes every request larger and the model spends output on `null`
+  arguments. The arguments are no longer guaranteed to match the schema; they
+  are still decoded into the tool's `Arguments`, and one that does not decode
+  fails that tool call. Whether an optional argument is omitted or `null`, it
+  decodes as `nil`.
+- Cache: the tools are part of the prompt prefix either way; the option
+  changes their size, not their stability.
+- Structured Outputs (`text.format`) are always strict.
+
+**`listsToolsOnToolFreeSteps`**
+
+- `false` (default): a step decided as `.none`, or `.only` with nothing
+  callable left, sends neither `tools` nor `tool_choice`.
+- `true`: such a step sends the same `tools` as a step with every tool
+  callable (built-in tools included), the same `parallel_tool_calls`, and
+  `tool_choice: "none"`. The step's own `toolChoice` is ignored. A model that
+  cannot take function tools still gets no tools.
+- When to use it: a closing step that answers without tools (a step limit, a
+  final summary) after tool rounds. Without tools the request's prefix differs
+  from every earlier step's, so it can miss OpenAI's prompt cache and send
+  its input uncached; with the tools listed it can reuse the cached prefix.
+- Cost: the tool definitions stay in that request's input (cached when the
+  earlier steps were).
+
+**`removesUncallableTools`**
+
+- `false` (default): `.only(names)` lists every enabled tool and restricts
+  calls with `tool_choice: {"type": "allowed_tools", …}`. The prefix is the
+  same from step to step, so the prompt cache keeps working, but the model
+  still sees tools it may not call.
+- `true`: `.only(names)` lists only the callable function tools (and built-in
+  tools) and sends no `allowed_tools`. `tool_choice` is sent as with every
+  tool callable: `.fromGenerationOptions` follows `toolCallingMode`, and a
+  named function that is not callable falls back to it.
+- When to use it: a small model that keeps re-reading or reaching for a tool
+  it can see but may not call, instead of answering.
+- Cost: every change of the callable set changes the prompt prefix, so those
+  requests reuse less of the cache. `.all` and `.none` steps are unchanged.
+
+With both `listsToolsOnToolFreeSteps` and `removesUncallableTools`, a
+tool-free step lists every enabled tool, as a `.all` step does.
 
 ## `OpenAIRequestMetadata`
 

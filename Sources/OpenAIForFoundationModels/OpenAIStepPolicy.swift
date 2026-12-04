@@ -143,12 +143,16 @@ public struct OpenAIStepDecision: Hashable, Sendable {
     /// Only the enabled tools with these names. Names that are not enabled
     /// are ignored. The request still lists every enabled tool in `tools`
     /// (so OpenAI's prompt cache keeps its prefix) and restricts calls with
-    /// `tool_choice: {"type":"allowed_tools", …}`. Built-in tools
-    /// (``OpenAIBuiltInTool``) stay callable. When no function tool is left
-    /// and no built-in tool is enabled, this is ``none``.
+    /// `tool_choice: {"type":"allowed_tools", …}`; with
+    /// ``OpenAIRequestOptions/removesUncallableTools`` it lists only the
+    /// callable ones instead. Built-in tools (``OpenAIBuiltInTool``) stay
+    /// callable. When no function tool is left and no built-in tool is
+    /// enabled, this is ``none``.
     case only([String])
     /// No tools: the request sends neither `tools` nor `tool_choice` (built-in
-    /// tools included), and the model answers in text.
+    /// tools included), and the model answers in text. With
+    /// ``OpenAIRequestOptions/listsToolsOnToolFreeSteps`` the request lists
+    /// the tools as ``all`` would, with `tool_choice: "none"`.
     case none
   }
 
@@ -158,7 +162,7 @@ public struct OpenAIStepDecision: Hashable, Sendable {
   public enum ToolChoice: Hashable, Sendable {
     /// As without a policy: from `GenerationOptions.toolCallingMode`
     /// (`.required` → `"required"`, `.disallowed` → `"none"`, otherwise not
-    /// sent; with ``Tools/only(_:)``, `"auto"`).
+    /// sent; with ``Tools/only(_:)`` restricted by `allowed_tools`, `"auto"`).
     case fromGenerationOptions
     /// `"auto"`: the model decides.
     case auto

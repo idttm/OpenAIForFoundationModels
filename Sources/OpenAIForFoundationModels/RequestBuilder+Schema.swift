@@ -3,11 +3,14 @@ import FoundationModels
 import OpenAIAPI
 
 extension RequestBuilder {
-  static func jsonSchema(from schema: GenerationSchema) throws -> JSONValue {
+  /// The schema as OpenAI JSON Schema. `strict` (the default, and always
+  /// for Structured Outputs) rewrites it for strict mode; otherwise it keeps
+  /// the declaration's optional properties and `additionalProperties`.
+  static func jsonSchema(from schema: GenerationSchema, strict: Bool = true) throws -> JSONValue {
     guard let value = JSONValue.encoded(schema) else {
       throw unsupportedSchema("Could not encode the generation schema.")
     }
-    return try sanitizeSchema(value)
+    return try sanitizeSchema(value, strict: strict)
   }
 
   static func applyStructuredOutput(
@@ -55,11 +58,18 @@ extension RequestBuilder {
     .unsupportedGenerationGuide(.init(schemaName: nil, debugDescription: message))
   }
 
-  static func sanitizeSchema(_ value: JSONValue) throws -> JSONValue {
+  /// Keeps the keywords OpenAI accepts. `strict` also makes every optional
+  /// property nullable and required and closes every object
+  /// (`"additionalProperties": false`), as strict mode requires.
+  static func sanitizeSchema(_ value: JSONValue, strict: Bool = true) throws -> JSONValue {
     switch value {
     case .object(let dictionary):
       if let key = unsupportedCompositionKeys.intersection(dictionary.keys).sorted().first {
-        throw unsupportedSchema("OpenAI strict schemas do not support the \(key) keyword.")
+        throw unsupportedSchema(
+          strict
+            ? "OpenAI strict schemas do not support the \(key) keyword."
+            : "Tool schemas sent to OpenAI do not support the \(key) keyword."
+        )
       }
       let originallyRequired = Set(
         dictionary["required"]?.arrayValue?.compactMap(\.stringValue) ?? []
@@ -67,15 +77,15 @@ extension RequestBuilder {
       var result: [String: JSONValue] = [:]
       for (key, nested) in dictionary where allowedSchemaKeys.contains(key) {
         if mapValuedKeys.contains(key), case .object(let map) = nested {
-          result[key] = .object(try map.mapValues(sanitizeSchema))
+          result[key] = .object(try map.mapValues { try sanitizeSchema($0, strict: strict) })
         } else if key == "enum" || key == "const" {
           result[key] = nested
         } else {
-          result[key] = try sanitizeSchema(nested)
+          result[key] = try sanitizeSchema(nested, strict: strict)
         }
       }
 
-      if result["type"] == .string("object") {
+      if strict, result["type"] == .string("object") {
         if case .object(var properties) = result["properties"] {
           for key in properties.keys where !originallyRequired.contains(key) {
             properties[key] = nullable(properties[key]!)
@@ -89,7 +99,7 @@ extension RequestBuilder {
       }
       return .object(result)
     case .array(let values):
-      return .array(try values.map(sanitizeSchema))
+      return .array(try values.map { try sanitizeSchema($0, strict: strict) })
     default:
       return value
     }

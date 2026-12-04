@@ -1,10 +1,34 @@
 # Changelog
 
-## 0.2.1 — Unreleased
+## 0.3.0 — Unreleased
 
-A patch for the 27.2 SDKs: no transcript content is left out of a request
-without an error any more. No API change; with 0.2.0 code and a transcript
-without the new content, the request bodies are the same.
+Three request options for agents with many tools on small models, and a fix
+for the 27.2 SDKs: no transcript content is left out of a request without an
+error any more. Every option is off by default: with 0.2.0 code and a
+transcript without the new content, the request bodies are the same, byte for
+byte.
+
+### Added
+
+- `OpenAIRequestOptions.strictFunctionTools` (default `true`). `false` sends
+  function tools with `"strict": false` and their parameter schemas as
+  declared: optional properties stay optional instead of becoming nullable
+  and required, and `additionalProperties` appears only where the declaration
+  has it. Tool definitions are smaller and the model can leave an optional
+  argument out instead of writing `null`; OpenAI no longer guarantees that the
+  arguments match the schema. Structured Outputs stay strict. Arguments decode
+  the same way whether an optional is omitted or `null`.
+- `OpenAIRequestOptions.listsToolsOnToolFreeSteps` (default `false`). `true`
+  makes a step decided as `.none` (or `.only` with nothing callable left)
+  send the same `tools` as a step with every tool callable, with
+  `tool_choice: "none"`, so the request keeps the earlier steps' prompt
+  prefix (and OpenAI's prompt cache) and the model still cannot call a tool.
+- `OpenAIRequestOptions.removesUncallableTools` (default `false`). `true`
+  makes a step decided as `.only(names)` list only the callable tools (and
+  built-in tools) in `tools`, with no `allowed_tools`: the model never sees a
+  tool it may not call, at the cost of a different prompt prefix whenever the
+  callable set changes. The default keeps every tool listed and restricts
+  calls with `allowed_tools`, which keeps the prefix cacheable.
 
 ### Fixed
 

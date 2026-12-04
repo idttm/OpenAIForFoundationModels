@@ -1,6 +1,7 @@
 import Foundation
 
-/// A strict function tool for the OpenAI Responses API.
+/// A function tool for the OpenAI Responses API, strict unless `strict` is
+/// `false`.
 package struct ToolDefinition: Sendable, Hashable, Codable {
   package var type: String
   package var name: String

@@ -35,15 +35,27 @@ enum RequestBuilder {
     let step = stepDecision(for: request, policy: options.stepPolicy)
 
     // Only tools that are sent are converted and gated: with `.none` a
-    // request never fails on a tool it does not offer.
+    // request never fails on a tool it does not offer. Listed anyway
+    // (`listsToolsOnToolFreeSteps`), they are converted without the gate,
+    // and a tool that cannot be sent leaves the request without tools.
     let functionTools: [ToolDefinition]
-    if case .none = step.tools {
+    switch step.tools {
+    case .none where options.listsToolsOnToolFreeSteps:
+      let listed = try? resolveTools(
+        request.enabledToolDefinitions,
+        model: model,
+        strict: false,
+        strictSchemas: options.strictFunctionTools
+      )
+      functionTools = listed ?? []
+    case .none:
       functionTools = []
-    } else {
+    case .all, .only:
       functionTools = try resolveTools(
         request.enabledToolDefinitions,
         model: model,
-        strict: strictCapabilities
+        strict: strictCapabilities,
+        strictSchemas: options.strictFunctionTools
       )
     }
     let builtIns = responseBuiltIns(builtInTools, model: model, strict: strictCapabilities)
@@ -52,7 +64,9 @@ enum RequestBuilder {
       builtIns: builtIns,
       callable: step.tools.callable(request.enabledToolDefinitions),
       decision: step,
-      inherited: toolChoice(for: request.generationOptions.toolCallingMode)
+      inherited: toolChoice(for: request.generationOptions.toolCallingMode),
+      listsToolsWhenNoneCallable: options.listsToolsOnToolFreeSteps,
+      removesUncallable: options.removesUncallableTools
     )
 
     input = try applyVisionPolicy(
@@ -145,16 +159,20 @@ enum RequestBuilder {
   /// The `tools` and `tool_choice` a request sends.
   ///
   /// - ``OpenAIStepDecision/Tools/none`` (or nothing callable left) sends no
-  ///   tools at all.
+  ///   tools at all; with `listsToolsWhenNoneCallable`, every tool with
+  ///   `tool_choice: "none"`.
   /// - Otherwise every enabled tool is listed, so the request prefix (and
   ///   OpenAI's prompt cache) stays the same from step to step; a subset of
-  ///   callable function tools is expressed as `allowed_tools`.
+  ///   callable function tools is expressed as `allowed_tools`, or, with
+  ///   `removesUncallable`, by listing only the callable ones.
   static func selectTools(
     functions: [ToolDefinition],
     builtIns: [ResponseTool],
     callable: [String],
     decision: OpenAIStepDecision,
-    inherited: ToolChoice?
+    inherited: ToolChoice?,
+    listsToolsWhenNoneCallable: Bool = false,
+    removesUncallable: Bool = false
   ) -> ToolSelection {
     let callableSet = Set(callable)
     let callableFunctions = functions.filter { callableSet.contains($0.name) }
@@ -166,16 +184,29 @@ enum RequestBuilder {
       noTools = callableFunctions.isEmpty && builtIns.isEmpty
     }
     guard !noTools else {
+      let listed = functions.map(ResponseTool.function) + builtIns
+      if listsToolsWhenNoneCallable, !listed.isEmpty {
+        // The same `tools` as a step with every tool callable, so the prefix
+        // stays cacheable; `"none"` keeps the model from calling any.
+        return ToolSelection(
+          tools: listed,
+          toolChoice: ToolChoice.none,
+          sendsFunctions: !functions.isEmpty
+        )
+      }
       return ToolSelection(tools: [], toolChoice: nil, sendsFunctions: false)
     }
 
-    let tools = functions.map(ResponseTool.function) + builtIns
-    guard !functions.isEmpty else {
+    // Removing the uncallable tools lists exactly the callable ones, so
+    // nothing is left to restrict with `allowed_tools`.
+    let listedFunctions = removesUncallable ? callableFunctions : functions
+    let restricted = callableFunctions.count < listedFunctions.count
+    let tools = listedFunctions.map(ResponseTool.function) + builtIns
+    guard !listedFunctions.isEmpty else {
       // Built-in tools only: no `tool_choice`, as in 0.1.0.
       return ToolSelection(tools: tools, toolChoice: nil, sendsFunctions: false)
     }
 
-    let restricted = callableFunctions.count < functions.count
     var choice: ToolChoice?
     switch decision.toolChoice {
     case .fromGenerationOptions:
@@ -520,10 +551,14 @@ enum RequestBuilder {
 
   // MARK: - Capability gates
 
+  /// - Parameters:
+  ///   - strict: The capability gate (`strictCapabilities`).
+  ///   - strictSchemas: Strict function tools (`strictFunctionTools`).
   private static func resolveTools(
     _ definitions: [Transcript.ToolDefinition],
     model: OpenAIModel,
-    strict: Bool
+    strict: Bool,
+    strictSchemas: Bool
   ) throws -> [ToolDefinition] {
     guard !definitions.isEmpty else { return [] }
     guard model.capabilities.toolCalling else {
@@ -539,8 +574,8 @@ enum RequestBuilder {
       ToolDefinition(
         name: $0.name,
         description: $0.description,
-        parameters: try jsonSchema(from: $0.parameters),
-        strict: true
+        parameters: try jsonSchema(from: $0.parameters, strict: strictSchemas),
+        strict: strictSchemas
       )
     }
   }

@@ -28,7 +28,8 @@ trademarks of their respective owners.
 - Semantic SSE parsing for Responses events
 - Transcript mapping for developer, user, assistant, reasoning and
   function-call items, with orphan calls and outputs repaired before sending
-- Strict function tools and Structured Outputs
+- Strict function tools (or, opt-in, tools sent as declared) and Structured
+  Outputs
 - Reasoning effort per model and per request, reasoning items replayed with
   their tool calls, image input, and OpenAI-hosted web search
 - Token usage on `session.usage` for every step, and an optional host price
@@ -236,6 +237,10 @@ let model = OpenAILanguageModel(
   cache keeps its prefix) and restricts calls with
   `tool_choice: {"type": "allowed_tools", "mode": "auto" | "required", "tools": […]}`;
   built-in web search stays callable. `.none` sends no tools at all.
+  Two options change this: `removesUncallableTools` lists only the callable
+  tools instead of `allowed_tools`, and `listsToolsOnToolFreeSteps` keeps the
+  tools listed on a `.none` step with `tool_choice: "none"`, so the prompt
+  cache keeps its prefix (see [API reference](Docs/APIReference.md#tool-listing-options)).
 - `toolChoice`: `.fromGenerationOptions`, `.auto`, `.required`, `.none`, or
   `.function(name)`.
 - `parallelToolCalls` (default `true`, as in 0.1.0) and a one-off
