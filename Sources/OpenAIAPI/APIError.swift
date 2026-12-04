@@ -1,8 +1,13 @@
 import Foundation
 
-/// Error envelope returned by OpenAI (HTTP body or stream error).
-package struct APIError: Error, Sendable, Hashable, Codable {
-  package enum Kind: String, Sendable, Hashable, Codable {
+/// An OpenAI failure as ``OpenAIClient`` reports it: an HTTP error (its
+/// body's `error` envelope, `x-request-id` and rate-limit headers), an error
+/// inside a stream, or a refused, failed or incomplete response.
+///
+/// ``OpenAIClient/decodeResponse(_:from:)`` throws the same value for a reply
+/// the host fetched itself.
+public struct OpenAIAPIError: Error, Sendable, Hashable, Codable {
+  public enum Kind: String, Sendable, Hashable, Codable {
     case invalidRequest = "invalid_request_error"
     case authentication = "authentication_error"
     case permission = "permission_error"
@@ -22,31 +27,32 @@ package struct APIError: Error, Sendable, Hashable, Codable {
     case other
   }
 
-  package var kind: Kind
-  package var message: String
-  package var statusCode: Int?
+  public var kind: Kind
+  public var message: String
+  public var statusCode: Int?
   /// String details: `response_id`, `incomplete_reason`, and the error
   /// envelope's own `metadata` object when present.
-  package var metadata: [String: String]?
+  public var metadata: [String: String]?
   /// OpenAI's `error.code` (`"rate_limit_exceeded"`, `"unsupported_value"`, …).
-  package var code: String?
+  public var code: String?
   /// OpenAI's `error.type` (`"invalid_request_error"`, …).
-  package var type: String?
+  public var type: String?
   /// OpenAI's `error.param` (`"reasoning.effort"`, …).
-  package var param: String?
+  public var param: String?
   /// The `x-request-id` response header.
-  package var requestID: String?
+  public var requestID: String?
   /// `retry-after-ms` / `retry-after` in seconds, when numeric.
-  package var retryAfterSeconds: Double?
+  public var retryAfterSeconds: Double?
   /// When the limit resets: from `retry-after(-ms)` or `x-ratelimit-reset-*`.
-  package var resetDate: Date?
+  public var resetDate: Date?
   /// Tokens the failed response still used (`response.incomplete`, a
   /// refusal in `response.completed`, `response.failed`).
-  package var usage: ResponseUsage?
-  /// The host's price for ``usage``, set by the bridge before it throws.
-  package var cost: Double?
+  public var usage: OpenAIResponseUsage?
+  /// The host's price for ``usage``. Set only by the Foundation Models bridge
+  /// (from its pricing hook); `nil` from ``OpenAIClient``.
+  public var cost: Double?
 
-  package init(
+  public init(
     kind: Kind,
     message: String,
     statusCode: Int? = nil,
@@ -295,7 +301,7 @@ extension APIError {
 }
 
 extension APIError: LocalizedError {
-  package var errorDescription: String? {
+  public var errorDescription: String? {
     var parts = [message]
     if let statusCode { parts.append("(HTTP \(statusCode))") }
     return parts.joined(separator: " ")

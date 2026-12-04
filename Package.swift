@@ -12,7 +12,12 @@ let package = Package(
     .library(
       name: "OpenAIForFoundationModels",
       targets: ["OpenAIForFoundationModels"]
-    )
+    ),
+    // The low-level Responses client alone, without Foundation Models.
+    .library(
+      name: "OpenAIAPI",
+      targets: ["OpenAIAPI"]
+    ),
   ],
   targets: [
     // Low-level OpenAI Responses API client. No FoundationModels dependency.

@@ -1,5 +1,6 @@
 import Foundation
 import FoundationModels
+import OpenAIAPI
 
 /// The token counts of one model step, as OpenAI reported them.
 public struct OpenAIUsage: Hashable, Sendable {
@@ -116,6 +117,62 @@ public enum OpenAIUsageMetadata {
   public static let reasoningTokens = "openai.usage.reasoning_tokens"
   /// `usage.total_tokens` of this step (`Int`).
   public static let totalTokens = "openai.usage.total_tokens"
+  /// The sources this step's answer cites (hosted web search), one per URL
+  /// in order of first appearance: an array of objects with `url`, and
+  /// `title`, `start_index`, `end_index` when OpenAI gave them. Absent when
+  /// the answer cites nothing. Read it with `citations(from:)`. Recorded like
+  /// the token counts: on the step's entry metadata and its usage metadata.
+  public static let citations = "openai.citations"
+
+  /// The citations of the step `usage` belongs to (``citations``).
+  public static func citations(from usage: LanguageModelSession.Usage) -> [OpenAICitation] {
+    citations(from: usage.metadata)
+  }
+
+  /// The citations recorded in an entry's `metadata`, such as a
+  /// `Transcript.Response`'s (``citations``).
+  public static func citations(from metadata: [String: GeneratedContent]) -> [OpenAICitation] {
+    guard let content = metadata[Self.citations], case .array(let elements) = content.kind else {
+      return []
+    }
+    return elements.compactMap { element in
+      guard case .structure(let properties, _) = element.kind,
+        case .string(let url)? = properties["url"]?.kind
+      else { return nil }
+      var title: String?
+      if case .string(let text)? = properties["title"]?.kind { title = text }
+      var range: Range<Int>?
+      if case .number(let start)? = properties["start_index"]?.kind,
+        case .number(let end)? = properties["end_index"]?.kind,
+        let lower = Int(exactly: start), let upper = Int(exactly: end), lower <= upper
+      {
+        range = lower..<upper
+      }
+      return OpenAICitation(url: url, title: title, range: range)
+    }
+  }
+
+  /// `citations` as the metadata value stored under ``citations``.
+  static func content(of citations: [OpenAICitation]) -> GeneratedContent {
+    GeneratedContent(
+      kind: .array(
+        citations.map { citation in
+          var properties: [String: GeneratedContent] = ["url": GeneratedContent(citation.url)]
+          var keys = ["url"]
+          if let title = citation.title {
+            properties["title"] = GeneratedContent(title)
+            keys.append("title")
+          }
+          if let range = citation.range {
+            properties["start_index"] = GeneratedContent(range.lowerBound)
+            properties["end_index"] = GeneratedContent(range.upperBound)
+            keys += ["start_index", "end_index"]
+          }
+          return GeneratedContent(kind: .structure(properties: properties, orderedKeys: keys))
+        }
+      )
+    )
+  }
 
   /// HTTP attempts of the step `usage` belongs to (1 when it was not retried).
   public static func attempts(from usage: LanguageModelSession.Usage) -> Int {

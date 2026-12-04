@@ -1,67 +1,91 @@
 import Foundation
 
-/// Normalized semantic event emitted by an OpenAI Responses API SSE stream.
-package enum ResponseStreamEvent: Sendable, Hashable {
-  case created(ResponseSummary)
+/// Normalized semantic event emitted by an OpenAI Responses API SSE stream
+/// (``OpenAIClient/stream(_:headers:)``).
+public enum OpenAIResponseStreamEvent: Sendable, Hashable {
+  /// `response.created` / `response.in_progress`.
+  case created(OpenAIResponseSummary)
   case outputTextDelta(String)
   case reasoningDelta(String)
-  case outputItemAdded(index: Int, item: ResponseOutputItem)
+  case outputItemAdded(index: Int, item: OpenAIResponseOutputItem)
   /// `response.output_item.done`: the finished item. A reasoning item's
   /// `encrypted_content` and summary arrive here.
-  case outputItemDone(index: Int, item: ResponseOutputItem)
+  case outputItemDone(index: Int, item: OpenAIResponseOutputItem)
   case functionCallArgumentsDelta(itemID: String?, outputIndex: Int, delta: String)
   case functionCallArgumentsDone(itemID: String?, outputIndex: Int, arguments: String)
-  case completed(ResponseSummary)
-  case failed(APIError)
+  /// `response.completed`: the whole response, with its output and usage.
+  case completed(OpenAIResponseSummary)
+  /// An error event, `response.failed`, `response.incomplete`, or a refusal.
+  /// ``OpenAIClient/stream(_:headers:)`` yields it and then throws it.
+  case failed(OpenAIAPIError)
+  /// An event this package does not model (its `type`).
   case ignored(type: String)
 }
 
-package struct ResponseSummary: Sendable, Hashable, Decodable {
-  package var id: String?
-  package var model: String?
-  package var status: String?
-  package var usage: ResponseUsage?
-  package var error: ResponseErrorPayload?
-  package var output: [ResponseOutputItem]?
-  package var incompleteDetails: ResponseIncompleteDetails?
+/// The `response` object of a stream event. In `response.completed` it is
+/// the whole response; in `response.created` its `output` is still empty.
+public struct OpenAIResponseSummary: Sendable, Hashable, Decodable {
+  public var id: String?
+  /// The model OpenAI served the request with (a dated snapshot id).
+  public var model: String?
+  public var status: String?
+  public var usage: OpenAIResponseUsage?
+  public var error: OpenAIResponseErrorPayload?
+  public var output: [OpenAIResponseOutputItem]?
+  public var incompleteDetails: OpenAIResponseIncompleteDetails?
 
   private enum CodingKeys: String, CodingKey {
     case id, model, status, usage, error, output
     case incompleteDetails = "incomplete_details"
   }
 
-  package var refusalMessage: String? {
+  public var refusalMessage: String? {
     let refusal = output?.flatMap { $0.content ?? [] }.first { $0.type == "refusal" }
     guard let refusal else { return nil }
     return refusal.refusal ?? ""
   }
 }
 
-package struct ResponseIncompleteDetails: Sendable, Hashable, Decodable {
-  package var reason: String?
+/// Why a response is `incomplete` (`"max_output_tokens"`, `"content_filter"`).
+public struct OpenAIResponseIncompleteDetails: Sendable, Hashable, Decodable {
+  public var reason: String?
 }
 
-package struct ResponseOutputItem: Sendable, Hashable, Decodable {
-  package var id: String?
-  package var type: String
-  package var callID: String?
-  package var name: String?
-  package var arguments: String?
-  package var content: [ResponseContent]?
+/// One item of a response's `output`: a `message`, a `function_call`, a
+/// `reasoning` item, or a hosted tool's item such as `web_search_call`.
+public struct OpenAIResponseOutputItem: Sendable, Hashable, Decodable {
+  public var id: String?
+  /// `"message"`, `"function_call"`, `"reasoning"`, `"web_search_call"`, …
+  public var type: String
+  /// Function calls: the id the output must name.
+  public var callID: String?
+  /// Function calls: the function's name.
+  public var name: String?
+  /// Function calls: the arguments as JSON text.
+  public var arguments: String?
+  /// Messages: the content parts (`output_text` with its annotations,
+  /// `refusal`).
+  public var content: [OpenAIResponseContent]?
   /// Reasoning items: the opaque state to send back when `store` is false.
-  package var encryptedContent: String?
+  public var encryptedContent: String?
   /// Reasoning items: the summary parts (`summary_text`).
-  package var summary: [ResponseSummaryPart]?
+  public var summary: [OpenAIResponseSummaryPart]?
+  /// The item's `status` (`"completed"`, `"in_progress"`, …), when sent.
+  public var status: String?
+  /// `web_search_call` items: what the search did.
+  public var action: OpenAIWebSearchAction?
 
-  package init(
+  public init(
     id: String? = nil,
     type: String,
     callID: String? = nil,
     name: String? = nil,
     arguments: String? = nil,
-    content: [ResponseContent]? = nil,
+    content: [OpenAIResponseContent]? = nil,
     encryptedContent: String? = nil,
-    summary: [ResponseSummaryPart]? = nil
+    summary: [OpenAIResponseSummaryPart]? = nil,
+    status: String? = nil,
+    action: OpenAIWebSearchAction? = nil
   ) {
     self.id = id
     self.type = type
@@ -71,15 +95,17 @@ package struct ResponseOutputItem: Sendable, Hashable, Decodable {
     self.content = content
     self.encryptedContent = encryptedContent
     self.summary = summary
+    self.status = status
+    self.action = action
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, type, name, arguments, content, summary
+    case id, type, name, arguments, content, summary, status, action
     case callID = "call_id"
     case encryptedContent = "encrypted_content"
   }
 
-  package init(from decoder: Decoder) throws {
+  public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     id = try c.decodeIfPresent(String.self, forKey: .id)
     type = try c.decode(String.self, forKey: .type)
@@ -88,13 +114,15 @@ package struct ResponseOutputItem: Sendable, Hashable, Decodable {
     arguments = try c.decodeIfPresent(String.self, forKey: .arguments)
     // Content and summary shapes vary by item type; an unexpected shape must
     // not make the whole event undecodable.
-    content = try? c.decodeIfPresent([ResponseContent].self, forKey: .content)
+    content = try? c.decodeIfPresent([OpenAIResponseContent].self, forKey: .content)
     encryptedContent = try? c.decodeIfPresent(String.self, forKey: .encryptedContent)
-    summary = try? c.decodeIfPresent([ResponseSummaryPart].self, forKey: .summary)
+    summary = try? c.decodeIfPresent([OpenAIResponseSummaryPart].self, forKey: .summary)
+    status = try? c.decodeIfPresent(String.self, forKey: .status)
+    action = try? c.decodeIfPresent(OpenAIWebSearchAction.self, forKey: .action)
   }
 
   /// The text of a `message` item's `output_text` parts.
-  package var outputText: String {
+  public var outputText: String {
     guard type == "message" else { return "" }
     return (content ?? [])
       .filter { $0.type == "output_text" }
@@ -104,28 +132,62 @@ package struct ResponseOutputItem: Sendable, Hashable, Decodable {
 }
 
 /// One part of a reasoning item's summary.
-package struct ResponseSummaryPart: Sendable, Hashable, Decodable {
-  package var type: String?
-  package var text: String?
+public struct OpenAIResponseSummaryPart: Sendable, Hashable, Decodable {
+  public var type: String?
+  public var text: String?
 
-  package init(type: String? = "summary_text", text: String?) {
+  public init(type: String? = "summary_text", text: String?) {
     self.type = type
     self.text = text
   }
 }
 
-package struct ResponseContent: Sendable, Hashable, Decodable {
-  package var type: String
-  package var text: String?
-  package var refusal: String?
+/// One content part of an output `message`.
+public struct OpenAIResponseContent: Sendable, Hashable, Decodable {
+  /// `"output_text"` or `"refusal"`.
+  public var type: String
+  public var text: String?
+  public var refusal: String?
+  /// `output_text` parts: what OpenAI attached to the text, such as the
+  /// `url_citation`s of a web search.
+  public var annotations: [OpenAIResponseAnnotation]?
+
+  public init(
+    type: String,
+    text: String? = nil,
+    refusal: String? = nil,
+    annotations: [OpenAIResponseAnnotation]? = nil
+  ) {
+    self.type = type
+    self.text = text
+    self.refusal = refusal
+    self.annotations = annotations
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case type, text, refusal, annotations
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    type = try c.decode(String.self, forKey: .type)
+    text = try c.decodeIfPresent(String.self, forKey: .text)
+    refusal = try c.decodeIfPresent(String.self, forKey: .refusal)
+    // An annotation kind this package does not model must not make the
+    // message undecodable: each is decoded on its own.
+    annotations =
+      (try? c.decodeIfPresent([Lenient<OpenAIResponseAnnotation>].self, forKey: .annotations))?
+      .compactMap(\.value)
+  }
 }
 
-package struct ResponseUsage: Sendable, Hashable, Codable {
-  package var inputTokens: Int?
-  package var outputTokens: Int?
-  package var totalTokens: Int?
-  package var inputTokensDetails: InputTokenDetails?
-  package var outputTokensDetails: OutputTokenDetails?
+/// A response's `usage`.
+public struct OpenAIResponseUsage: Sendable, Hashable, Codable {
+  public var inputTokens: Int?
+  public var outputTokens: Int?
+  public var totalTokens: Int?
+  public var inputTokensDetails: InputTokenDetails?
+  public var outputTokensDetails: OutputTokenDetails?
 
   private enum CodingKeys: String, CodingKey {
     case inputTokens = "input_tokens"
@@ -135,28 +197,29 @@ package struct ResponseUsage: Sendable, Hashable, Codable {
     case outputTokensDetails = "output_tokens_details"
   }
 
-  package struct InputTokenDetails: Sendable, Hashable, Codable {
-    package var cachedTokens: Int?
+  public struct InputTokenDetails: Sendable, Hashable, Codable {
+    public var cachedTokens: Int?
     private enum CodingKeys: String, CodingKey {
       case cachedTokens = "cached_tokens"
     }
   }
 
-  package struct OutputTokenDetails: Sendable, Hashable, Codable {
-    package var reasoningTokens: Int?
+  public struct OutputTokenDetails: Sendable, Hashable, Codable {
+    public var reasoningTokens: Int?
     private enum CodingKeys: String, CodingKey {
       case reasoningTokens = "reasoning_tokens"
     }
   }
 }
 
-package struct ResponseErrorPayload: Sendable, Hashable, Decodable {
-  package var type: String?
-  package var code: String?
-  package var message: String
-  package var param: String?
+/// The `error` object of a failed response or an `error` stream event.
+public struct OpenAIResponseErrorPayload: Sendable, Hashable, Decodable {
+  public var type: String?
+  public var code: String?
+  public var message: String
+  public var param: String?
 
-  package init(type: String? = nil, code: String? = nil, message: String, param: String? = nil) {
+  public init(type: String? = nil, code: String? = nil, message: String, param: String? = nil) {
     self.type = type
     self.code = code
     self.message = message
@@ -167,7 +230,7 @@ package struct ResponseErrorPayload: Sendable, Hashable, Decodable {
     case type, code, message, param
   }
 
-  package init(from decoder: Decoder) throws {
+  public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     message = try c.decode(String.self, forKey: .message)
     type = try? c.decodeIfPresent(String.self, forKey: .type)
@@ -182,17 +245,28 @@ package struct ResponseErrorPayload: Sendable, Hashable, Decodable {
   }
 }
 
-/// Full non-streaming Responses API object.
-package struct ResponseObject: Sendable, Hashable, Decodable {
-  package var id: String?
-  package var model: String?
-  package var status: String?
-  package var output: [ResponseOutputItem]
-  package var usage: ResponseUsage?
-  package var error: ResponseErrorPayload?
+/// Full non-streaming Responses API object, as
+/// ``OpenAIClient/send(_:headers:)`` and
+/// ``OpenAIClient/decodeResponse(_:from:)`` return it.
+public struct OpenAIResponse: Sendable, Hashable, Decodable {
+  public var id: String?
+  /// The model OpenAI served the request with (a dated snapshot id).
+  public var model: String?
+  /// `"completed"`, `"incomplete"`, `"failed"`, …
+  public var status: String?
+  public var output: [OpenAIResponseOutputItem]
+  public var usage: OpenAIResponseUsage?
+  public var error: OpenAIResponseErrorPayload?
+  /// Why the response is `incomplete`, when it is.
+  public var incompleteDetails: OpenAIResponseIncompleteDetails?
+
+  private enum CodingKeys: String, CodingKey {
+    case id, model, status, output, usage, error
+    case incompleteDetails = "incomplete_details"
+  }
 
   /// The text of every `message` item (reasoning text is never included).
-  package var outputText: String {
+  public var outputText: String {
     output.map(\.outputText).joined()
   }
 }
@@ -207,7 +281,7 @@ extension ResponseStreamEvent: Decodable {
     case responseID = "response_id"
   }
 
-  package init(from decoder: Decoder) throws {
+  public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     let type = try c.decode(String.self, forKey: .type)
 

@@ -3,27 +3,10 @@ import OpenAIAPI
 
 // MARK: - Public transport seam
 
-/// The HTTP layer an ``OpenAIExecutor`` (and an ``OpenAIModelCatalog``)
-/// talks through.
-///
-/// Production uses `URLSession`. Supply your own transport to run a real
-/// `LanguageModelSession` against scripted responses without a network (see
-/// ``ScriptedOpenAITransport``), or to route traffic through your own
-/// networking stack.
-///
-/// The executor still validates the base URL, builds the request body and
-/// attaches the headers it would send in production, so a transport sees the
-/// exact `URLRequest` (URL, headers, JSON body) OpenAI would receive.
-public protocol OpenAIHTTPTransport: Sendable {
-  /// Plain request/response (used by `GET /v1/models`).
-  func data(for request: URLRequest) async throws -> (Data, URLResponse)
-
-  /// Streaming request. Return the raw response body as bytes (SSE `data:`
-  /// frames for `POST /v1/responses`) together with the HTTP response.
-  func bytes(
-    for request: URLRequest
-  ) async throws -> (AsyncThrowingStream<UInt8, Error>, URLResponse)
-}
+// `OpenAIHTTPTransport` is declared in `OpenAIAPI` (re-exported by this
+// module), so one transport serves a `LanguageModelSession`, a model catalog
+// and a plain `OpenAIClient`. To run a session against scripted responses
+// without a network, see ``ScriptedOpenAITransport``.
 
 /// A transport carried inside ``OpenAIExecutor/Configuration``.
 ///

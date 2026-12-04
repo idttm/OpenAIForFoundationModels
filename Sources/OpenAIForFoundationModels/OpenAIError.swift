@@ -1,8 +1,8 @@
 import Foundation
 
 /// OpenAI-specific errors that do not map cleanly onto Foundation Models
-/// `LanguageModelError` cases. Apps should only see this type (or
-/// `LanguageModelError`) — never package-internal `APIError`.
+/// `LanguageModelError` cases. A session throws only this type or
+/// `LanguageModelError`, never the low-level client's `OpenAIAPIError`.
 ///
 /// Thrown directly for credentials, quota and billing, endpoint policy, other
 /// HTTP and network failures, empty streams and incomplete responses. Rate

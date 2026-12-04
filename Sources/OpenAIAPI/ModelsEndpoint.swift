@@ -5,16 +5,16 @@ package struct ModelsListResponse: Sendable, Decodable {
   package var data: [ModelDescriptor]
 }
 
-/// OpenAI's models list intentionally exposes identity and ownership, not a
-/// provider capability matrix. The bridge derives conservative UI capabilities
+/// One entry of `GET /v1/models`. OpenAI's models list intentionally exposes
+/// identity and ownership, not a provider capability matrix. The bridge derives conservative UI capabilities
 /// separately and lets callers override them with a catalog profile.
-package struct ModelDescriptor: Sendable, Hashable, Decodable {
-  package var id: String
-  package var object: String?
-  package var created: Int?
-  package var ownedBy: String?
+public struct OpenAIModelDescriptor: Sendable, Hashable, Decodable {
+  public var id: String
+  public var object: String?
+  public var created: Int?
+  public var ownedBy: String?
 
-  package init(
+  public init(
     id: String,
     object: String? = nil,
     created: Int? = nil,

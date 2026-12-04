@@ -33,7 +33,8 @@ import Testing
     (request.tools ?? []).map {
       switch $0 {
       case .function(let definition): definition.name
-      case .webSearch: "web_search"
+      case .webSearch, .configuredWebSearch: "web_search"
+      case .raw: "raw"
       }
     }
   }

@@ -1,11 +1,11 @@
 import Foundation
 
-/// OpenAI Responses API `reasoning` request object.
-package struct ReasoningConfig: Sendable, Hashable, Codable {
-  package var effort: Effort?
-  package var summary: Summary?
+/// The Responses API `reasoning` request object: effort and summary.
+public struct OpenAIReasoningConfig: Sendable, Hashable, Codable {
+  public var effort: Effort?
+  public var summary: Summary?
 
-  package init(
+  public init(
     effort: Effort? = nil,
     summary: Summary? = nil
   ) {
@@ -13,7 +13,7 @@ package struct ReasoningConfig: Sendable, Hashable, Codable {
     self.summary = summary
   }
 
-  package enum Effort: String, Sendable, Hashable, Codable, CaseIterable {
+  public enum Effort: String, Sendable, Hashable, Codable, CaseIterable {
     case max
     case xhigh
     case high
@@ -23,7 +23,7 @@ package struct ReasoningConfig: Sendable, Hashable, Codable {
     case none
   }
 
-  package enum Summary: String, Sendable, Hashable, Codable {
+  public enum Summary: String, Sendable, Hashable, Codable {
     case auto
     case concise
     case detailed

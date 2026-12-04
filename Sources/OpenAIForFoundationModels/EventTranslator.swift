@@ -376,6 +376,11 @@ struct EventTranslator: Sendable {
       if state.messages[index] == nil, let id = item.id, !id.isEmpty {
         state.messages[index] = id
       }
+      // The finished item carries the text's annotations (a web search's
+      // `url_citation`s); `response.completed` repeats it under the same index.
+      if finished, item.content != nil {
+        state.finishedMessages[index] = item
+      }
 
     default:
       // A hosted tool's item (`web_search_call`, …): the transcript has no
@@ -539,6 +544,12 @@ struct EventTranslator: Sendable {
     if state.attempts > 1 {
       values[OpenAIUsageMetadata.attempts] = GeneratedContent(state.attempts)
     }
+    let citations = OpenAICitation.citations(
+      in: state.finishedMessages.sorted { $0.key < $1.key }.map(\.value)
+    )
+    if !citations.isEmpty {
+      values[OpenAIUsageMetadata.citations] = OpenAIUsageMetadata.content(of: citations)
+    }
     return values
   }
 
@@ -594,6 +605,8 @@ private struct StepState {
   var callOrder: [Int] = []
   var reasoning: [Int: ReplayableReasoning] = [:]
   var messages: [Int: String] = [:]
+  /// Finished `message` items by output index, for their citations.
+  var finishedMessages: [Int: ResponseOutputItem] = [:]
   var omitsHostedItems = false
   var emittedStep: ReplayableStep?
   /// HTTP attempts this step took (retries before any content + 1).

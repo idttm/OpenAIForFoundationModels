@@ -1,15 +1,18 @@
 import Foundation
 
 /// A function tool for the OpenAI Responses API, strict unless `strict` is
-/// `false`.
-package struct ToolDefinition: Sendable, Hashable, Codable {
-  package var type: String
-  package var name: String
-  package var description: String?
-  package var parameters: JSONValue
-  package var strict: Bool
+/// `false`. The host runs its calls: they arrive as
+/// ``OpenAIResponse/functionCalls`` and go back as
+/// ``OpenAIResponseInputItem/functionCallOutput(callID:output:)``.
+public struct OpenAIFunctionTool: Sendable, Hashable, Codable {
+  /// Always `"function"`.
+  public private(set) var type: String
+  public var name: String
+  public var description: String?
+  public var parameters: JSONValue
+  public var strict: Bool
 
-  package init(
+  public init(
     name: String,
     description: String?,
     parameters: JSONValue,
@@ -23,7 +26,8 @@ package struct ToolDefinition: Sendable, Hashable, Codable {
   }
 }
 
-package enum ToolChoice: Sendable, Hashable, Codable {
+/// The Responses API `tool_choice`.
+public enum OpenAIToolChoice: Sendable, Hashable, Codable {
   case none
   case auto
   case required
@@ -35,19 +39,19 @@ package enum ToolChoice: Sendable, Hashable, Codable {
 
   /// Whether the model may (`auto`) or must (`required`) call one of the
   /// allowed tools.
-  package enum AllowedToolsMode: String, Sendable, Hashable, Codable {
+  public enum AllowedToolsMode: String, Sendable, Hashable, Codable {
     case auto
     case required
   }
 
   /// One entry of an `allowed_tools` list.
-  package enum AllowedTool: Sendable, Hashable, Codable {
+  public enum AllowedTool: Sendable, Hashable, Codable {
     case function(name: String)
     case webSearch
 
     private enum CodingKeys: String, CodingKey { case type, name }
 
-    package init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
       let c = try decoder.container(keyedBy: CodingKeys.self)
       switch try c.decode(String.self, forKey: .type) {
       case "function":
@@ -61,7 +65,7 @@ package enum ToolChoice: Sendable, Hashable, Codable {
       }
     }
 
-    package func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws {
       var c = encoder.container(keyedBy: CodingKeys.self)
       switch self {
       case .function(let name):
@@ -73,7 +77,7 @@ package enum ToolChoice: Sendable, Hashable, Codable {
     }
   }
 
-  package init(from decoder: Decoder) throws {
+  public init(from decoder: Decoder) throws {
     if let s = try? decoder.singleValueContainer().decode(String.self) {
       switch s {
       case "none": self = .none
@@ -103,7 +107,7 @@ package enum ToolChoice: Sendable, Hashable, Codable {
     }
   }
 
-  package func encode(to encoder: Encoder) throws {
+  public func encode(to encoder: Encoder) throws {
     switch self {
     case .none:
       var c = encoder.singleValueContainer()
