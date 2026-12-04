@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 — Unreleased
+## 0.3.0 — 2026-12-03
 
 Three request options for agents with many tools on small models, and a fix
 for the 27.2 SDKs: no transcript content is left out of a request without an
@@ -60,6 +60,11 @@ byte.
   (pass rate per run, cost and its basis, caveats, what helped), and
   `Examples/AgentBenchmark`, a runnable benchmark with invented scenarios,
   synthetic tools, a per-step policy and offline smoke tests.
+- `Docs/Benchmarks.md`: results for 0.3.0 on three sets, with the prompt
+  cache priced on both paths, and what each change did: the step sentence
+  that stops re-reading, tools kept on tool-free steps, non-strict tools
+  (about 2%), reasoning effort `none`, the price of a cache key per
+  conversation, and why request bytes must repeat.
 - `Examples/AgentBenchmark` can switch on the three 0.3 options
   (`--non-strict-tools`, `--keep-tools-listed`, `--remove-uncallable-tools`),
   names the options in force in its header and shows cached input tokens.

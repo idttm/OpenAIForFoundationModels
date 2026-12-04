@@ -46,7 +46,8 @@ override).
 
 All three are off by default; with the defaults every request is the same as
 in 0.2.0. Each one trades something, so turn one on when you measured the
-problem it solves.
+problem it solves. [Benchmarks.md](Benchmarks.md) has what each did in one
+production agent.
 
 ```swift
 let options = OpenAIRequestOptions(

@@ -403,12 +403,15 @@ Dynamic Profiles labs, architecture notes, and privacy controls.
 ## Benchmarks
 
 On a private set of 19 multi-step agent requests in a production iOS app,
-this package on `gpt-6-luna` was in the same quality band as the app's
-hand-written Chat Completions loop (0.947 and 0.842 per run, against 0.789,
-0.947 and 0.947), answered every request, and cost more per run.
-[Docs/Benchmarks.md](Docs/Benchmarks.md) has the numbers, the caveats and
-what helped; [Examples/AgentBenchmark](Examples/AgentBenchmark) is a runnable
-stand-in with invented scenarios (`swift run AgentBenchmark --list`).
+version 0.3.0 on `gpt-6-luna` was in the same quality band as the app's
+hand-written Chat Completions loop (0.895 and 0.895 per run, against 0.947,
+0.842 and 0.947) and answered every request. Its cost per task was about
+1.6 times the hand-written loop's with a cold prompt cache and about 0.6
+times with a warm one. [Docs/Benchmarks.md](Docs/Benchmarks.md) has the
+numbers, what each 0.3 option did (one of them did almost nothing), the
+caveats and what helped; [Examples/AgentBenchmark](Examples/AgentBenchmark)
+is a runnable stand-in with invented scenarios
+(`swift run AgentBenchmark --list`).
 
 ## Validate
 
