@@ -26,8 +26,8 @@ Relay URLs may use HTTPS on any host. Plain HTTP is allowed only for localhost,
 The same rule binds the session path (`AuthMode`) and `OpenAIClient`
 (`OpenAIClient.Configuration.Auth`): every client request path checks it
 before a request is built or sent, and throws `OpenAIEndpointError` when it
-fails. `OpenAIClient`'s `.none` is a relay without headers and follows the
-relay rule.
+fails. A relay without headers (`.relay(headers: [:])`) follows the relay
+rule.
 
 ## Header policy
 

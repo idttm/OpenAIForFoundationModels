@@ -62,7 +62,10 @@ public struct OpenAIResponseOutputItem: Sendable, Hashable, Decodable {
   /// Function calls: the function's name.
   public var name: String?
   /// Function calls: the arguments as JSON text (arguments that arrive as a
-  /// JSON object are turned into its text, with sorted keys).
+  /// JSON object are turned into its text, with sorted keys and each number
+  /// exactly as received). `nil` when the item has none, they are `null`, or
+  /// a number in them cannot be copied exactly (see
+  /// ``OpenAIResponse/unfinishedFunctionCalls``).
   public var arguments: String?
   /// Messages: the content parts (`output_text` with its annotations,
   /// `refusal`).
@@ -113,14 +116,12 @@ public struct OpenAIResponseOutputItem: Sendable, Hashable, Decodable {
     callID = try c.decodeIfPresent(String.self, forKey: .callID)
     name = try c.decodeIfPresent(String.self, forKey: .name)
     // Usually JSON text; arguments sent as a JSON value (an object) are kept
-    // as their JSON text with sorted keys, so the rest of the response still
-    // decodes.
+    // as their JSON text with sorted keys and every number as received, so
+    // the rest of the response still decodes. Absent or `null` stays `nil`.
     if let text = try? c.decodeIfPresent(String.self, forKey: .arguments) {
       arguments = text
-    } else if let value = try? c.decodeIfPresent(JSONValue.self, forKey: .arguments) {
-      arguments = value.sortedJSONText
     } else {
-      arguments = nil
+      arguments = ExactArguments.text(in: c, forKey: .arguments, decoder: decoder)
     }
     // Content and summary shapes vary by item type; an unexpected shape must
     // not make the whole event undecodable.

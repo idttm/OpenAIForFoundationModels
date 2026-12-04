@@ -153,7 +153,8 @@ struct ErrorHeadersAndWireTests {
       body:
         "data: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_f\",\"error\":{\"code\":\"server_error\",\"message\":\"Boom\"}}}\n\n"
     )
-    let client = OpenAIClient(configuration: .init(auth: .none), transport: transport)
+    let client = OpenAIClient(
+      configuration: .init(auth: .relay(headers: [:])), transport: transport)
     do {
       for try await _ in client.stream(ResponseRequest(model: "m", input: [.user("Hi")])) {}
       Issue.record("Expected the stream failure.")

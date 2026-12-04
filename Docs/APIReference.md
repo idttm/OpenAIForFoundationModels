@@ -245,14 +245,16 @@ Extra headers cannot replace the auth, account, `Content-Type` or
   `https://api.openai.com` (`EndpointPolicy`'s rule).
 - `.relay(headers:)` sends no key from the package: the relay's headers,
   sanitised like `AuthMode.proxied`'s, to an HTTPS base URL or plain HTTP on
-  loopback. `.none` is `.relay(headers: [:])`.
+  loopback; with no headers, `.relay(headers: [:])`.
 - Every request path (`send*`, `stream`, `listModels`, `urlRequest(for:)`)
   validates first; a refused configuration sends nothing.
 
 Retries (`send`, `sendWithHTTPDetails` only): the session's rule — 408, 429,
 500, 502, 503, 504 and a lost connection, `retry-after` honoured up to
 `maxServerDelay`, exponential backoff, `maxRetries`, `maxTotalWait`.
-`deadline` ends the whole call: no attempt or wait runs past it. With
+`deadline` ends the whole call: no attempt or wait runs past it, an attempt
+still in flight at the deadline is cancelled, and the call then throws
+`URLError(.timedOut)` (so does a reply that arrives after it). With
 retries on, the error carries the attempt count (`OpenAIAPIError.attempts`,
 or `OpenAIClient.attemptsUserInfoKey` in a `URLError`'s `userInfo`).
 
@@ -260,9 +262,10 @@ or `OpenAIClient.attemptsUserInfoKey` in a `URLError`'s `userInfo`).
 `.items([OpenAIResponseInputItem])`), `instructions`, `tools`
 (`.function(OpenAIFunctionTool)`, `.webSearch`,
 `.configuredWebSearch(OpenAIWebSearchOptions)`, `.raw(JSONValue)`),
-`toolChoice` (`.auto`, `.none`, `.required`, `.function(name:)`,
-`.allowedTools`), `include`, `maxOutputTokens`, `maxToolCalls`, `reasoning`
-(`OpenAIReasoningConfig`: effort, summary), `store`, `temperature`, `topP`,
+`toolChoice` (`.auto`, `.disabled` for `"none"`, `.required`,
+`.function(name:)`, `.allowedTools`), `include`, `maxOutputTokens`,
+`maxToolCalls`, `reasoning` (`OpenAIReasoningConfig`: effort, with
+`.disabled` for `"none"`, and summary), `store`, `temperature`, `topP`,
 `parallelToolCalls`, `text` (JSON mode or schema), `promptCacheKey`,
 `safetyIdentifier`, `metadata`. Encoded with sorted keys; unset fields are
 omitted.
@@ -287,7 +290,11 @@ function calls, reasoning items, `web_search_call` items with their
   without a status) in a `completed` response, in order. A call of an
   `incomplete` or `failed` response, or whose item is not completed, is in
   `unfinishedFunctionCalls`. A `function_call` without a `call_id` is in
-  neither. Arguments sent as a JSON object become its text with sorted keys.
+  neither. A call whose `arguments` are absent or `null` is unfinished; an
+  empty (or blank) string is `{}`. Arguments sent as a JSON object become
+  its text with sorted keys and every number exactly as received; through a
+  host's own `JSONDecoder`, a number `Decimal` may not hold exactly (38 or
+  more significant digits, or 10^38 or more) makes the call unfinished.
   `inputItem` replays `call_id`, name and arguments, without the item id.
 - `citations` (`OpenAICitation`): `url`, `title`, `range` (Unicode scalars of
   `outputText`; `nil` unless the span fits its own text part), and as sent:
@@ -298,7 +305,10 @@ function calls, reasoning items, `web_search_call` items with their
 Errors are `OpenAIAPIError`: `kind`, `message`, `statusCode`, `code`, `type`,
 `param`, `requestID`, `retryAfterSeconds`, `resetDate`, `metadata`, `usage`,
 `attempts` (with client retries on), and for a context-length error
-`contextWindow` and `contextTokenCount` when the message states them.
+`contextWindow` and `contextTokenCount` when the message states them (plain
+or thousands-grouped digits; another form is `nil`). An error inside a `200`
+stream carries that response's request id and rate-limit headers.
+`listModels` skips a row that does not decode or has no id.
 `OpenAIHTTPReply` prints its status, request id and header names only.
 A `LanguageModelSession` never throws this type; it maps it to the errors
 below.

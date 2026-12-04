@@ -60,7 +60,7 @@ struct CatalogTests {
 
   @Test("Resolves seeded IDs and returns a conservative fallback on soft resolution")
   func resolvesModels() async throws {
-    let client = OpenAIClient(configuration: .init(auth: .none))
+    let client = OpenAIClient(configuration: .init(auth: .relay(headers: [:])))
     let catalog = OpenAIModelCatalog(client: client)
     await catalog.seed([OpenAIModel(id: "gpt-5-mini", isCatalogBacked: true)])
 

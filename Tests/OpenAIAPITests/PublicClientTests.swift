@@ -58,7 +58,8 @@ import Testing
   func decodesSuccessLikeSend() async throws {
     let headers = ["x-request-id": "req_fixture_ok", "openai-processing-ms": "42"]
     let transport = ScriptedReplies([.init(body: Self.successBody, headers: headers)])
-    let client = OpenAIClient(configuration: .init(auth: .none), transport: transport)
+    let client = OpenAIClient(
+      configuration: .init(auth: .relay(headers: [:])), transport: transport)
 
     let detailed = try await client.sendWithHTTPDetails(Self.searchRequest)
     let decoded = try OpenAIClient.decodeResponse(
@@ -81,7 +82,8 @@ import Testing
       #"{"error":{"message":"Rate limit reached for requests","type":"requests","code":"rate_limit_exceeded","param":null}}"#
     let headers = ["x-request-id": "req_fixture_429", "retry-after-ms": "1500"]
     let transport = ScriptedReplies([.init(status: 429, body: body, headers: headers)])
-    let client = OpenAIClient(configuration: .init(auth: .none), transport: transport)
+    let client = OpenAIClient(
+      configuration: .init(auth: .relay(headers: [:])), transport: transport)
 
     let sent = try await Self.thrown { _ = try await client.send(Self.searchRequest) }
     let decoded = try Self.thrownNow {
@@ -115,7 +117,8 @@ import Testing
     let body = "<html>bad gateway</html>"
     let headers = ["X-Request-Id": "req_fixture_502"]
     let transport = ScriptedReplies([.init(status: 502, body: body, headers: headers)])
-    let client = OpenAIClient(configuration: .init(auth: .none), transport: transport)
+    let client = OpenAIClient(
+      configuration: .init(auth: .relay(headers: [:])), transport: transport)
 
     let sent = try await Self.thrown { _ = try await client.send(Self.searchRequest) }
     let decoded = try Self.thrownNow {

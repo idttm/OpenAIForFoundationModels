@@ -83,13 +83,15 @@ import Testing
     #expect(String(describing: auth).contains("X-Relay-Session"))
   }
 
-  @Test("A relay, and .none, may use HTTPS or loopback HTTP only")
+  @Test("A relay, with or without headers, may use HTTPS or loopback HTTP only")
   func relayURLRule() {
     let allowed = ["https://relay.example/v1", "http://localhost:8080/v1", "http://127.0.0.1/v1"]
     let refused = [
       "http://relay.example/v1", "ftp://relay.example/v1", "https://u:p@relay.example",
     ]
-    for auth in [OpenAIClient.Configuration.Auth.none, .relay(headers: ["X-A": "1"])] {
+    for auth in [
+      OpenAIClient.Configuration.Auth.relay(headers: [:]), .relay(headers: ["X-A": "1"]),
+    ] {
       for url in allowed {
         let configuration = OpenAIClient.Configuration(auth: auth, baseURL: URL(string: url)!)
         #expect(throws: Never.self) { try configuration.validate() }
@@ -99,7 +101,6 @@ import Testing
         #expect(throws: OpenAIEndpointError.self) { try configuration.validate() }
       }
     }
-    #expect(OpenAIClient.Configuration.Auth.none == .relay(headers: [:]))
   }
 
   // MARK: - 2. Unfinished function calls

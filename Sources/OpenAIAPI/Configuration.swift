@@ -22,10 +22,6 @@ extension OpenAIClient {
       /// `127.0.0.1` or `::1`.
       case relay(headers: [String: String])
 
-      /// No credential and no headers: ``relay(headers:)`` with none, under
-      /// the same base-URL rule.
-      public static var none: Auth { .relay(headers: [:]) }
-
       /// Never contains the key or a relay header's value.
       public var description: String {
         switch self {

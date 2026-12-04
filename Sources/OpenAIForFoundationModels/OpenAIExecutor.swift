@@ -102,7 +102,7 @@ public struct OpenAIExecutor: LanguageModelExecutor {
     case .apiKey(let key) where !key.isEmpty:
       auth = .apiKey(key)
     case .apiKey, .proxied:
-      auth = .none
+      auth = .relay(headers: [:])
     }
 
     self.client = OpenAIClient(
@@ -186,7 +186,8 @@ public struct OpenAIExecutor: LanguageModelExecutor {
       let sink = DeliveryTrackingSink(base: channel)
       do {
         try await translator.translate(
-          client.stream(request, headers: headers),
+          client.stream(
+            request, headers: headers, readsRateLimitHeadersOnStreamErrors: false),
           into: sink,
           attempt: attempt
         )

@@ -20,7 +20,9 @@ public struct OpenAIReasoningConfig: Sendable, Hashable, Codable {
     case medium
     case low
     case minimal
-    case none
+    /// `"none"`: no reasoning. Not named `none`, which Swift would read as
+    /// `Optional.none` in `OpenAIReasoningConfig(effort:)` (nothing sent).
+    case disabled = "none"
   }
 
   public enum Summary: String, Sendable, Hashable, Codable {

@@ -153,15 +153,25 @@ public struct OpenAIFunctionCall: Sendable, Hashable {
   }
 
   /// The `function_call` items of `output` that have a call id and a name,
-  /// in order. A call without a `call_id` is never given one.
-  static func all(in output: [OpenAIResponseOutputItem]) -> [OpenAIFunctionCall] {
+  /// in order, each with whether its argument list arrived. A call without a
+  /// `call_id` is never given one.
+  ///
+  /// `arguments` that are present and empty (or only whitespace) are `{}`;
+  /// absent or `null` arguments (or object arguments with a number that
+  /// could not be copied exactly) are not an argument list, and such a call
+  /// is never runnable.
+  static func all(
+    in output: [OpenAIResponseOutputItem]
+  ) -> [(call: OpenAIFunctionCall, hasArguments: Bool)] {
     output.compactMap { item in
       guard item.type == "function_call", let callID = item.callID, !callID.isEmpty,
         let name = item.name, !name.isEmpty
       else { return nil }
-      return OpenAIFunctionCall(
-        id: item.id, callID: callID, name: name, arguments: item.arguments ?? "",
+      let arguments = item.arguments.map { $0.allSatisfy(\.isWhitespace) ? "{}" : $0 }
+      let call = OpenAIFunctionCall(
+        id: item.id, callID: callID, name: name, arguments: arguments ?? "",
         status: item.status)
+      return (call, arguments != nil)
     }
   }
 
@@ -176,14 +186,18 @@ public struct OpenAIFunctionCall: Sendable, Hashable {
     in output: [OpenAIResponseOutputItem],
     responseStatus: String?
   ) -> [OpenAIFunctionCall] {
-    all(in: output).filter { isRunnable($0, responseStatus: responseStatus) }
+    all(in: output)
+      .filter { $0.hasArguments && isRunnable($0.call, responseStatus: responseStatus) }
+      .map(\.call)
   }
 
   static func unfinished(
     in output: [OpenAIResponseOutputItem],
     responseStatus: String?
   ) -> [OpenAIFunctionCall] {
-    all(in: output).filter { !isRunnable($0, responseStatus: responseStatus) }
+    all(in: output)
+      .filter { !($0.hasArguments && isRunnable($0.call, responseStatus: responseStatus)) }
+      .map(\.call)
   }
 }
 
@@ -334,15 +348,17 @@ extension OpenAIResponse {
   /// A call of an `incomplete` or `failed` response, or one whose item is
   /// not completed, may have cut-off arguments: it is in
   /// ``unfinishedFunctionCalls`` instead, never here. Check ``status`` (and
-  /// ``incompleteDetails``) before continuing a host-run loop. A
-  /// `function_call` item without a `call_id` is in neither list (only in
-  /// ``output``).
+  /// ``incompleteDetails``) before continuing a host-run loop. A call whose
+  /// `arguments` are absent or `null` is unfinished too; arguments that are
+  /// an empty string are `{}`. A `function_call` item without a `call_id` is
+  /// in neither list (only in ``output``).
   public var functionCalls: [OpenAIFunctionCall] {
     OpenAIFunctionCall.runnable(in: output, responseStatus: status)
   }
 
   /// The function calls that must not be run: the response is not
-  /// `completed`, or the item is not. For logging or counting.
+  /// `completed`, the item is not, or the item has no argument list. For
+  /// logging or counting.
   public var unfinishedFunctionCalls: [OpenAIFunctionCall] {
     OpenAIFunctionCall.unfinished(in: output, responseStatus: status)
   }

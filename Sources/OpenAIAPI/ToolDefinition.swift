@@ -30,7 +30,10 @@ public struct OpenAIFunctionTool: Sendable, Hashable, Codable {
 
 /// The Responses API `tool_choice`.
 public enum OpenAIToolChoice: Sendable, Hashable, Codable {
-  case none
+  /// `"none"`: the model calls no tool. Not named `none`, which Swift would
+  /// read as `Optional.none` where a `tool_choice` is optional (nothing
+  /// sent).
+  case disabled
   case auto
   case required
   case function(name: String)
@@ -82,7 +85,7 @@ public enum OpenAIToolChoice: Sendable, Hashable, Codable {
   public init(from decoder: Decoder) throws {
     if let s = try? decoder.singleValueContainer().decode(String.self) {
       switch s {
-      case "none": self = .none
+      case "none": self = .disabled
       case "auto": self = .auto
       case "required": self = .required
       default:
@@ -111,7 +114,7 @@ public enum OpenAIToolChoice: Sendable, Hashable, Codable {
 
   public func encode(to encoder: Encoder) throws {
     switch self {
-    case .none:
+    case .disabled:
       var c = encoder.singleValueContainer()
       try c.encode("none")
     case .auto:

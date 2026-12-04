@@ -68,7 +68,6 @@ enum SSEParser {
     AsyncThrowingStream { continuation in
       let task = Task {
         do {
-          let decoder = JSONDecoder()
           var yielded = 0
           var consecutiveDecodeFailures = 0
           // `response.refusal.done` is final, but `response.completed`
@@ -79,9 +78,10 @@ enum SSEParser {
           for try await payload in payloads(from: bytes) {
             try Task.checkCancellation()
             do {
-              let event = try decoder.decode(
+              let data = Data(payload.utf8)
+              let event = try JSONDecoder.readingExactArguments(of: data).decode(
                 ResponseStreamEvent.self,
-                from: Data(payload.utf8)
+                from: data
               )
               if case .failed(let error) = event {
                 if error.isEarlyRefusal, earlyRefusal == nil {

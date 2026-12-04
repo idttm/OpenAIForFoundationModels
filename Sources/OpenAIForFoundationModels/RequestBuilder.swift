@@ -190,7 +190,7 @@ enum RequestBuilder {
         // stays cacheable; `"none"` keeps the model from calling any.
         return ToolSelection(
           tools: listed,
-          toolChoice: ToolChoice.none,
+          toolChoice: ToolChoice.disabled,
           sendsFunctions: !functions.isEmpty
         )
       }
@@ -216,14 +216,14 @@ enum RequestBuilder {
     case .required:
       choice = .required
     case .none:
-      choice = ToolChoice.none
+      choice = ToolChoice.disabled
     case .function(let name):
       choice = callableSet.contains(name) ? .function(name: name) : inherited
     }
 
     if restricted {
       switch choice {
-      case .some(.function), .some(ToolChoice.none):
+      case .some(.function), .some(ToolChoice.disabled):
         // `"none"` and a named call already decide which tool may run.
         break
       case .some(.required):
@@ -647,7 +647,7 @@ enum RequestBuilder {
     case .required:
       return ToolChoice.required
     case .disallowed:
-      return ToolChoice.none
+      return ToolChoice.disabled
     case .allowed:
       return nil
     @unknown default:

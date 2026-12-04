@@ -278,12 +278,12 @@ struct NoteSearchTool: Tool {
     // A step's own choice does not reopen the tools.
     let forced = try build(
       OpenAIStepDecision(tools: .none, toolChoice: .required), options: options)
-    #expect(forced.toolChoice == ToolChoice.none)
+    #expect(forced.toolChoice == ToolChoice.disabled)
     // Built-in tools are listed too, and covered by `"none"`.
     let withWeb = try build(
       OpenAIStepDecision(tools: .none), builtIns: [.webSearch], options: options)
     #expect(toolNames(withWeb) == ["search", "echo", "web_search"])
-    #expect(withWeb.toolChoice == ToolChoice.none)
+    #expect(withWeb.toolChoice == ToolChoice.disabled)
   }
 
   @Test func aToolFreeStepWithNothingToListSendsNoTools() throws {

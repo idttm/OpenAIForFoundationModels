@@ -85,7 +85,8 @@ struct OpenAIClientTests {
       .init(
         body: "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Partial\"}\n\n" + suffix)
     )
-    let client = OpenAIClient(configuration: .init(auth: .none), transport: transport)
+    let client = OpenAIClient(
+      configuration: .init(auth: .relay(headers: [:])), transport: transport)
     var events: [ResponseStreamEvent] = []
     do {
       for try await event in client.stream(ResponseRequest(model: "gpt-test", input: [.user("Hi")]))
@@ -110,7 +111,8 @@ struct OpenAIClientTests {
           + "data: {\"type\":\"error\",\"code\":\"rate_limit_exceeded\",\"message\":\"Slow down\",\"param\":null}\n\n"
       )
     )
-    let client = OpenAIClient(configuration: .init(auth: .none), transport: transport)
+    let client = OpenAIClient(
+      configuration: .init(auth: .relay(headers: [:])), transport: transport)
     do {
       for try await _ in client.stream(ResponseRequest(model: "gpt-test", input: [.user("Hi")])) {}
       Issue.record("Expected the semantic stream error.")

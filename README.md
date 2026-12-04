@@ -391,8 +391,8 @@ The client checks where a request goes before it builds or sends anything,
 with the same rule as a session: `.apiKey` is sent only to
 `https://api.openai.com`; a relay is a separate mode, `.relay(headers:)`, that
 sends the relay's own headers and no key from the package, over HTTPS (or
-plain HTTP to `localhost`, `127.0.0.1` or `::1`). `.none` is a relay with no
-headers. Anything else throws `OpenAIEndpointError`, and nothing is sent.
+plain HTTP to `localhost`, `127.0.0.1` or `::1`); a relay that needs no
+headers is `.relay(headers: [:])`. Anything else throws `OpenAIEndpointError`, and nothing is sent.
 
 ```swift
 let relayed = OpenAIClient(
@@ -406,7 +406,8 @@ let relayed = OpenAIClient(
 `send` and `sendWithHTTPDetails` send once by default. To retry a 429, a 408
 or 5xx, or a lost connection, set the same retry policy a session uses, and
 bound the whole call with a deadline if you need one (streams are never
-retried):
+retried). An attempt still in flight at the deadline is cancelled, and the
+call throws `URLError(.timedOut)`:
 
 ```swift
 let patient = OpenAIClient(
@@ -424,7 +425,9 @@ call with its output in the next request. `functionCalls` holds only calls
 that are safe to run (a completed item in a `completed` response). When the
 response is `incomplete` or `failed`, a call may have cut-off arguments: it is
 in `unfinishedFunctionCalls` instead, so check the response's `status` before
-continuing.
+continuing. So is a call that came without an argument list (`arguments`
+absent or `null`); an empty string is `{}`. Arguments that arrive as a JSON
+object are handed over as its text with every number exactly as received.
 
 ```swift
 let lookup = OpenAIFunctionTool(
@@ -499,7 +502,10 @@ Citation ranges count Unicode scalars of `outputText`. Which unit OpenAI's
 also carries them as sent (`startIndex`, `endIndex`) with the index of the
 text part they belong to (`textPartIndex`); a range that does not fit its own
 part is `nil`. A context-length `OpenAIAPIError` carries `contextWindow` and
-`contextTokenCount` when OpenAI's message states them.
+`contextTokenCount` when OpenAI's message states them (`128000`, `128,000`,
+`128 000` or `128_000`; a number in another form is `nil`). An error inside a
+`200` stream carries that response's `retry-after` and rate-limit reset, as
+an HTTP error does.
 
 ### Send it yourself
 

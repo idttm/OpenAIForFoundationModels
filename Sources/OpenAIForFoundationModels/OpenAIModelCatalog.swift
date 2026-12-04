@@ -35,10 +35,10 @@ public actor OpenAIModelCatalog {
       apiAuth = .apiKey(key)
       headers = [:]
     case .apiKey:
-      apiAuth = .none
+      apiAuth = .relay(headers: [:])
       headers = [:]
     case .proxied(let proxyHeaders):
-      apiAuth = .none
+      apiAuth = .relay(headers: [:])
       headers = EndpointPolicy.sanitizeProxyHeaders(proxyHeaders)
     }
 

@@ -1,8 +1,18 @@
 import Foundation
 
-/// Response from `GET /v1/models`.
+/// Response from `GET /v1/models`. Rows decode one by one: a row that does
+/// not decode, or has no id, is skipped and the others keep their order.
 package struct ModelsListResponse: Sendable, Decodable {
   package var data: [ModelDescriptor]
+
+  private enum CodingKeys: String, CodingKey { case data }
+
+  package init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    data = try c.decode([Lenient<ModelDescriptor>].self, forKey: .data)
+      .compactMap(\.value)
+      .filter { !$0.id.isEmpty }
+  }
 }
 
 /// One entry of `GET /v1/models`. OpenAI's models list intentionally exposes

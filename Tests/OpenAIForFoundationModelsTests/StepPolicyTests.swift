@@ -132,7 +132,7 @@ import Testing
     #expect(try build(OpenAIStepDecision(toolChoice: .required)).toolChoice == .required)
     #expect(
       try build(OpenAIStepDecision(toolChoice: .none), generationOptions: required).toolChoice
-        == ToolChoice.none)
+        == ToolChoice.disabled)
     #expect(
       try build(OpenAIStepDecision(toolChoice: .function("lookup"))).toolChoice
         == .function(name: "lookup"))

@@ -47,7 +47,8 @@ public struct OpenAIClient: Sendable {
     self.transport = transport
   }
 
-  /// `GET /v1/models`.
+  /// `GET /v1/models`, in the order listed. A row that does not decode, or
+  /// has no id, is skipped; one bad row never fails the list.
   public func listModels(
     headers: [String: String] = [:]
   ) async throws -> [OpenAIModelDescriptor] {
@@ -73,9 +74,12 @@ public struct OpenAIClient: Sendable {
   ///     `User-Agent`, and control characters are removed.
   ///   - deadline: When the whole call must end, retries and waits included:
   ///     no attempt starts and no wait runs past it, and each attempt's
-  ///     `URLRequest.timeoutInterval` is cut to the time left. Past it, the
-  ///     last failure surfaces (a `URLError(.timedOut)` when no attempt
-  ///     could start).
+  ///     `URLRequest.timeoutInterval` is cut to the time left. An attempt
+  ///     still in flight at the deadline is cancelled (the transport must
+  ///     honour task cancellation, as `URLSession` does) and the call throws
+  ///     `URLError(.timedOut)`; so does a reply that arrives after it. A
+  ///     failure that ends the last attempt before the deadline surfaces as
+  ///     it is.
   /// - Throws: ``OpenAIEndpointError`` for a refused configuration (nothing
   ///   sent); ``OpenAIAPIError`` for an HTTP error (with its status, `code`,
   ///   `type`, request id and retry-after), a transport error as is, or a
@@ -110,16 +114,24 @@ public struct OpenAIClient: Sendable {
     var waited: TimeInterval = 0
     while true {
       var attemptRequest = built
+      var left: TimeInterval?
       if let deadline {
-        let left = deadline.timeIntervalSince(environment.now())
-        guard left > 0 else {
+        let remaining = deadline.timeIntervalSince(environment.now())
+        guard remaining > 0 else {
           throw Self.annotated(URLError(.timedOut), attempts: counts ? attempts : nil)
         }
-        attemptRequest.timeoutInterval = min(built.timeoutInterval, left)
+        attemptRequest.timeoutInterval = min(built.timeoutInterval, remaining)
+        left = remaining
       }
       attempts += 1
       do {
-        return try await attempt(attemptRequest)
+        guard let deadline, let left else { return try await attempt(attemptRequest) }
+        let reply = try await attempt(attemptRequest, within: left)
+        // A reply that arrives after the deadline is not accepted.
+        guard environment.now() < deadline else { throw DeadlinePassed() }
+        return reply
+      } catch is DeadlinePassed {
+        throw Self.annotated(URLError(.timedOut), attempts: counts ? attempts : nil)
       } catch {
         let now = environment.now()
         guard
@@ -140,6 +152,29 @@ public struct OpenAIClient: Sendable {
       }
     }
   }
+
+  /// One attempt raced against the time left: when `seconds` pass first,
+  /// the attempt is cancelled and ``DeadlinePassed`` is thrown.
+  private func attempt(
+    _ request: URLRequest,
+    within seconds: TimeInterval
+  ) async throws -> OpenAIHTTPReply<OpenAIResponse> {
+    try await withThrowingTaskGroup(of: OpenAIHTTPReply<OpenAIResponse>?.self) { group in
+      group.addTask { try await self.attempt(request) }
+      group.addTask {
+        try await Task.sleep(for: .seconds(seconds))
+        return nil
+      }
+      defer { group.cancelAll() }
+      guard let first = try await group.next(), let reply = first else {
+        throw DeadlinePassed()
+      }
+      return reply
+    }
+  }
+
+  /// The deadline of ``sendWithHTTPDetails(_:headers:deadline:)`` passed.
+  private struct DeadlinePassed: Error {}
 
   private func attempt(_ request: URLRequest) async throws -> OpenAIHTTPReply<OpenAIResponse> {
     let (data, response) = try await transport.data(for: request)
@@ -192,10 +227,24 @@ public struct OpenAIClient: Sendable {
   /// The stream throws ``OpenAIEndpointError`` for a refused configuration
   /// (before the transport is called), an ``OpenAIAPIError`` for an HTTP
   /// error, a failed, refused or incomplete response, or a stream that ends
-  /// before `response.completed`. Streams are never retried.
+  /// before `response.completed`. An error reported inside a `200` stream
+  /// carries that response's request id and rate-limit headers
+  /// (`retry-after`, `x-ratelimit-reset-*`), read as for an HTTP error.
+  /// Streams are never retried.
   public func stream(
     _ request: OpenAIResponseRequest,
     headers: [String: String] = [:]
+  ) -> AsyncThrowingStream<OpenAIResponseStreamEvent, Error> {
+    stream(request, headers: headers, readsRateLimitHeadersOnStreamErrors: true)
+  }
+
+  /// ``stream(_:headers:)``. With `readsRateLimitHeadersOnStreamErrors`
+  /// off, an error inside a `200` stream gets only the request id: a
+  /// `LanguageModelSession` turn keeps its 0.3 behaviour.
+  package func stream(
+    _ request: OpenAIResponseRequest,
+    headers: [String: String],
+    readsRateLimitHeadersOnStreamErrors: Bool
   ) -> AsyncThrowingStream<OpenAIResponseStreamEvent, Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
@@ -245,7 +294,10 @@ public struct OpenAIClient: Sendable {
             }
           } catch let failure as APIError {
             var error = failure
-            if error.requestID == nil, let requestID, !requestID.isEmpty {
+            if readsRateLimitHeadersOnStreamErrors, let http = response as? HTTPURLResponse {
+              // The same reading as an HTTP error's (`check`).
+              error.applyResponseHeaders(http)
+            } else if error.requestID == nil, let requestID, !requestID.isEmpty {
               error.requestID = requestID
             }
             throw error
@@ -335,7 +387,7 @@ public struct OpenAIClient: Sendable {
     now: Date = Date()
   ) throws -> OpenAIResponse {
     try check(response, body: data, now: now)
-    return try jsonDecoder.decode(OpenAIResponse.self, from: data)
+    return try JSONDecoder.readingExactArguments(of: data).decode(OpenAIResponse.self, from: data)
   }
 
   private static func headerFields(_ response: HTTPURLResponse) -> [String: String] {

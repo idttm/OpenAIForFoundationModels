@@ -60,16 +60,6 @@ public enum JSONValue: Sendable, Hashable, Codable {
     return try? JSONDecoder().decode(JSONValue.self, from: data)
   }
 
-  /// The value as JSON text with sorted object keys (equal values give
-  /// equal text).
-  package var sortedJSONText: String {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
-    guard let data = try? encoder.encode(self), let text = String(data: data, encoding: .utf8)
-    else { return "null" }
-    return text
-  }
-
   public var jsonText: String {
     guard let data = try? JSONEncoder().encode(self),
       let text = String(data: data, encoding: .utf8)

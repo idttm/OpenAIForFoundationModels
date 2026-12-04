@@ -22,14 +22,16 @@ byte, and the bridge's behaviour is unchanged.
 - One endpoint rule for the client and the session path: `.apiKey` is sent
   only to `https://api.openai.com`; `.relay(headers:)` sends the relay's own
   headers (sanitised like `AuthMode.proxied`) and no key, over HTTPS or plain
-  HTTP to loopback; `.none` is a relay without headers. `send`,
+  HTTP to loopback; a relay without headers is `.relay(headers: [:])`. `send`,
   `sendWithHTTPDetails`, `stream`, `listModels` and `urlRequest(for:)` check
   it first and throw `OpenAIEndpointError` without sending anything;
   `Configuration.validate()` checks it up front.
 - Opt-in retries for `send` and `sendWithHTTPDetails`:
   `Configuration.retryPolicy` takes the session's `OpenAIRetryPolicy`
-  (default `.disabled`, one attempt), and `deadline:` bounds the whole call.
-  With retries on, the error carries the attempt count
+  (default `.disabled`, one attempt), and `deadline:` bounds the whole call:
+  an attempt still in flight at the deadline is cancelled and the call throws
+  `URLError(.timedOut)`, as does a reply that arrives after it. With retries
+  on, the error carries the attempt count
   (`OpenAIAPIError.attempts`, `OpenAIClient.attempts(of:)`). Streams are not
   retried.
 - Send it yourself: `OpenAIClient.urlRequest(for:streaming:headers:)` returns
@@ -57,8 +59,12 @@ byte, and the bridge's behaviour is unchanged.
   without a status) in a `completed` response. The calls of an `incomplete`
   or `failed` response, or whose item is unfinished, are in
   `unfinishedFunctionCalls`. A `function_call` without a `call_id` is never
-  given one and is in neither list. Arguments sent as a JSON object decode
-  as its text with sorted keys instead of failing the whole response.
+  given one and is in neither list. A call whose `arguments` are absent or
+  `null` is unfinished; arguments that are an empty (or blank) string are
+  `{}`. Arguments sent as a JSON object decode as its text with sorted keys,
+  every number exactly as received (`9007199254740993` stays itself), instead
+  of failing the whole response; a number a host's own `JSONDecoder` cannot
+  hold exactly makes the call unfinished, never altered.
   `OpenAIFunctionCall.inputItem` replays `call_id`, name and arguments
   without the `fc_` item id.
 - `OpenAICitation.range` counts Unicode scalars of `outputText`, is checked
@@ -70,8 +76,21 @@ byte, and the bridge's behaviour is unchanged.
   stays `.raw`; `OpenAIFunctionTool.strict` is optional (`nil` writes no
   key).
 - `OpenAIAPIError.contextWindow` and `contextTokenCount` for a context-length
-  error whose message states them. `OpenAIHTTPReply` prints its status,
+  error whose message states them, digits grouped or not (`128,000`,
+  `128 000`, `128_000`); a number in another form is `nil`, never a part of
+  it. `OpenAIHTTPReply` prints its status,
   request id and header names, never header values.
+- An error inside a `200` stream from `OpenAIClient.stream` carries that
+  response's rate-limit headers (`retry-after`, `x-ratelimit-reset-*`) as an
+  HTTP error does. A session turn reads only the request id there, as in
+  0.3.0.
+- `listModels` decodes each row on its own: a row that does not decode or has
+  no id is skipped, the others are returned in order. `OpenAIModelCatalog`
+  reads the list through it, so one bad row no longer fails a catalog fetch.
+- `"none"` is spelled `.disabled` where a `none` case would be read as
+  `Optional.none` and send nothing: `OpenAIToolChoice.disabled`
+  (`tool_choice: "none"`) and `OpenAIReasoningConfig.Effort.disabled`
+  (`reasoning.effort: "none"`). The 0.3.0 session types keep their names.
 - Citations on the session path: with `builtInTools: [.webSearch]`, an
   answer's `url_citation`s are recorded under `OpenAIUsageMetadata.citations`
   on the step's usage and response entry metadata, read with

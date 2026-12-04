@@ -265,27 +265,40 @@ extension APIError {
   /// `(contextSize, tokenCount)` read from OpenAI's context-window message
   /// ("maximum context length is 128000 tokens … resulted in 130000
   /// tokens"); each is `0` when the message does not say it.
+  ///
+  /// A number may be grouped by thousands with `,`, a space, a no-break
+  /// space or `_` (`128,000`, `128 000`, `128_000`). A number in any other
+  /// form (`128.000`, `128'000`, `1,28,000`) reads as not said, never as a
+  /// part of it.
   package var contextNumbers: (contextSize: Int, tokenCount: Int)? {
+    let n = Self.numberPattern
     let size = Self.firstInteger(
       in: message,
       patterns: [
-        #"maximum context length is (\d+)"#,
-        #"context window of (\d+)"#,
-        #"context length of (\d+)"#,
+        #"maximum context length is \#(n)"#,
+        #"context window of \#(n)"#,
+        #"context length of \#(n)"#,
       ]
     )
     let tokens = Self.firstInteger(
       in: message,
       patterns: [
-        #"resulted in (\d+) tokens"#,
-        #"requested (\d+) tokens"#,
-        #"(\d+) tokens in the messages"#,
-        #"input of (\d+) tokens"#,
+        #"resulted in \#(n) tokens"#,
+        #"requested \#(n) tokens"#,
+        #"\#(n) tokens in the messages"#,
+        #"input of \#(n) tokens"#,
       ]
     )
     guard size != nil || tokens != nil else { return nil }
     return (size ?? 0, tokens ?? 0)
   }
+
+  /// Digit runs joined by the separators a number might be grouped with,
+  /// taken whole (possessive: never a shorter prefix), and not inside a
+  /// longer number (no digit, or a mark and a digit, right before or after
+  /// it). ``groupedInteger(_:)`` then accepts or refuses the run.
+  private static let numberPattern =
+    #"(?<![0-9])(?<![0-9][^\s0-9])([0-9]++(?:[,_ \u00A0\u202F][0-9]++)*+)(?![0-9])(?!\S?[0-9])"#
 
   private static func firstInteger(in text: String, patterns: [String]) -> Int? {
     let range = NSRange(text.startIndex..<text.endIndex, in: text)
@@ -294,12 +307,28 @@ extension APIError {
         let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
         let match = expression.firstMatch(in: text, range: range),
         match.numberOfRanges > 1,
-        let group = Range(match.range(at: 1), in: text),
-        let value = Int(text[group])
+        let group = Range(match.range(at: 1), in: text)
       else { continue }
-      return value
+      return groupedInteger(text[group])
     }
     return nil
+  }
+
+  /// Plain digits, or digits grouped by thousands with one separator kind
+  /// (`,`, space, no-break space, narrow no-break space, `_`): a first group
+  /// of one to three digits, then groups of exactly three. Anything else is
+  /// `nil`.
+  package static func groupedInteger(_ raw: Substring) -> Int? {
+    let separators = Set(raw.filter { !("0"..."9").contains($0) })
+    guard let separator = separators.first else { return Int(raw) }
+    guard separators.count == 1,
+      [",", " ", "_", "\u{00A0}", "\u{202F}"].contains(separator)
+    else { return nil }
+    let groups = raw.split(separator: separator, omittingEmptySubsequences: false)
+    guard let first = groups.first, (1...3).contains(first.count),
+      groups.dropFirst().allSatisfy({ $0.count == 3 })
+    else { return nil }
+    return Int(groups.joined())
   }
 
   private static func header(_ name: String, in response: HTTPURLResponse) -> String? {
