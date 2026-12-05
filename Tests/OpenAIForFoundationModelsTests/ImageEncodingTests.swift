@@ -84,6 +84,37 @@ struct ImageEncodingTests {
     #expect(cache.encodeCount == 2)
   }
 
+  @Test("Two images that differ only in palette or colour space are two cache entries")
+  func cacheKeysTheColourInterpretation() throws {
+    let cache = OpenAIImageEncodingCache()
+    var encoding = OpenAIImageEncoding(maxLongEdge: 768, format: .png)
+    encoding.cache = cache
+
+    // The same index bytes read through two palettes are two different pictures.
+    let grey = makeIndexed(palette: [0, 0, 0, 255, 255, 255])
+    let colour = makeIndexed(palette: [255, 0, 0, 0, 0, 255])
+    #expect(digest(grey, encoding) != digest(colour, encoding))
+    let first = try OpenAIImageEncoder.dataURL(for: grey, orientation: .up, encoding: encoding)
+    let second = try OpenAIImageEncoder.dataURL(for: colour, orientation: .up, encoding: encoding)
+    #expect(first != second, "the second palette was sent with the first image's colours")
+    #expect(cache.encodeCount == 2)
+    #expect(cache.hitCount == 0)
+
+    // The same RGB bytes in sRGB and in Display P3.
+    let srgb = makeImage(width: 64, height: 64, space: try #require(CGColorSpace(name: CGColorSpace.sRGB)))
+    let p3 = makeImage(width: 64, height: 64, space: try #require(CGColorSpace(name: CGColorSpace.displayP3)))
+    #expect(digest(srgb, encoding) != digest(p3, encoding))
+    _ = try OpenAIImageEncoder.dataURL(for: srgb, orientation: .up, encoding: encoding)
+    _ = try OpenAIImageEncoder.dataURL(for: p3, orientation: .up, encoding: encoding)
+    #expect(cache.encodeCount == 4)
+    #expect(cache.hitCount == 0)
+
+    // The same image again is still one entry.
+    let again = try OpenAIImageEncoder.dataURL(for: grey, orientation: .up, encoding: encoding)
+    #expect(again == first)
+    #expect(cache.hitCount == 1)
+  }
+
   @Test("detail reaches the request's input_image part")
   func detailReachesRequest() throws {
     let image = Transcript.ImageAttachment(makeImage(width: 64, height: 64))
@@ -258,8 +289,34 @@ struct ImageEncodingTests {
     return copy
   }
 
+  private func digest(_ image: CGImage, _ encoding: OpenAIImageEncoding) -> Data? {
+    OpenAIImageEncoder.digest(of: image, orientation: .up, encoding: encoding)
+  }
+
+  /// An 8 × 8 indexed bitmap of alternating indexes 0 and 1, read through `palette` (RGB triples).
+  private func makeIndexed(palette: [UInt8]) -> CGImage {
+    let size = 8
+    let bytes = (0..<(size * size)).map { UInt8($0 % 2) }
+    let space = CGColorSpace(indexedBaseSpace: CGColorSpaceCreateDeviceRGB(), last: palette.count / 3 - 1,
+                             colorTable: palette)!
+    let provider = CGDataProvider(data: Data(bytes) as CFData)!
+    return CGImage(
+      width: size,
+      height: size,
+      bitsPerComponent: 8,
+      bitsPerPixel: 8,
+      bytesPerRow: size,
+      space: space,
+      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+      provider: provider,
+      decode: nil,
+      shouldInterpolate: false,
+      intent: .defaultIntent
+    )!
+  }
+
   /// An opaque bitmap with a gradient, so JPEG and PNG have real content.
-  private func makeImage(width: Int, height: Int) -> CGImage {
+  private func makeImage(width: Int, height: Int, space: CGColorSpace = CGColorSpaceCreateDeviceRGB()) -> CGImage {
     var bytes = [UInt8](repeating: 255, count: width * height * 4)
     for y in 0..<height {
       for x in 0..<width {
@@ -276,7 +333,7 @@ struct ImageEncodingTests {
       bitsPerComponent: 8,
       bitsPerPixel: 32,
       bytesPerRow: width * 4,
-      space: CGColorSpaceCreateDeviceRGB(),
+      space: space,
       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
       provider: provider,
       decode: nil,

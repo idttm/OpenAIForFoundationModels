@@ -121,15 +121,7 @@ enum OpenAIImageEncoder {
     let size = targetSize(width: oriented.width, height: oriented.height, maxLongEdge: encoding.maxLongEdge)
     let resized = size.width != oriented.width || size.height != oriented.height
 
-    let sendsPNG: Bool
-    switch encoding.format {
-    case .png:
-      sendsPNG = true
-    case .automatic:
-      sendsPNG = !isPhoto(image) && max(size.width, size.height) <= encoding.pngMaxLongEdge
-    }
-
-    if sendsPNG {
+    if sendsPNG(image, width: oriented.width, height: oriented.height, encoding: encoding) {
       let output = resized ? try draw(oriented, size: size, opaque: false) : oriented
       return "data:image/png;base64,\(try data(of: output, type: .png, quality: nil).base64EncodedString())"
     }
@@ -148,6 +140,18 @@ enum OpenAIImageEncoder {
       max(1, Int((Double(width) * scale).rounded())),
       max(1, Int((Double(height) * scale).rounded()))
     )
+  }
+
+  /// Whether `image` goes out as PNG (else JPEG) at its size `width × height` after orientation. Only the long
+  /// edge counts, so the size before or after a quarter turn gives the same answer.
+  static func sendsPNG(_ image: CGImage, width: Int, height: Int, encoding: OpenAIImageEncoding) -> Bool {
+    switch encoding.format {
+    case .png:
+      return true
+    case .automatic:
+      let size = targetSize(width: width, height: height, maxLongEdge: encoding.maxLongEdge)
+      return !isPhoto(image) && max(size.width, size.height) <= encoding.pngMaxLongEdge
+    }
   }
 
   // MARK: Private
@@ -209,9 +213,10 @@ enum OpenAIImageEncoder {
     return data as Data
   }
 
-  /// Digest of the pixels, their layout, the orientation and the settings
-  /// that change the bytes (`detail` does not); `nil` when the pixels cannot
-  /// be read (the image is then encoded every time).
+  /// Digest of the pixels, their layout, how they are read (the colour space with its profile or palette, the
+  /// decode array, the rendering intent), the orientation, the output format chosen for the image and the settings
+  /// that change the bytes (`detail` does not); `nil` when the pixels cannot be read (the image is then encoded
+  /// every time). Two images with the same bytes but another palette or colour space are two entries.
   static func digest(
     of image: CGImage,
     orientation: CGImagePropertyOrientation,
@@ -224,13 +229,53 @@ enum OpenAIImageEncoder {
       Int(image.bitmapInfo.rawValue), Int(orientation.rawValue),
       encoding.maxLongEdge ?? -1, encoding.format == .png ? 1 : 0, encoding.pngMaxLongEdge,
       Int((encoding.jpegQuality * 1000).rounded()),
+      sendsPNG(image, width: image.width, height: image.height, encoding: encoding) ? 1 : 0,
+      Int(image.renderingIntent.rawValue),
     ]
     header.withUnsafeBytes { hasher.update(bufferPointer: $0) }
+    hashColorSpace(image.colorSpace, into: &hasher, depth: 0)
+    if let decode = image.decode, let components = image.colorSpace?.numberOfComponents {
+      let values = (0..<(components * 2)).map { Double(decode[$0]) }
+      update(&hasher, tag: "decode")
+      values.withUnsafeBytes { hasher.update(bufferPointer: $0) }
+    }
     let length = CFDataGetLength(pixels)
     if length > 0, let bytes = CFDataGetBytePtr(pixels) {
+      update(&hasher, tag: "pixels")
       hasher.update(bufferPointer: UnsafeRawBufferPointer(start: bytes, count: length))
     }
     return Data(hasher.finalize())
+  }
+
+  /// The colour space's identity: its model and components, its name, its ICC profile, and for an indexed space
+  /// its palette and the space the palette is in.
+  private static func hashColorSpace(_ space: CGColorSpace?, into hasher: inout SHA256, depth: Int) {
+    guard let space, depth < 4 else {
+      update(&hasher, tag: "space:none")
+      return
+    }
+    update(&hasher, tag: "space")
+    [Int(space.model.rawValue), space.numberOfComponents].withUnsafeBytes { hasher.update(bufferPointer: $0) }
+    update(&hasher, tag: (space.name as String?) ?? "")
+    if let icc = space.copyICCData() as Data? {
+      update(&hasher, tag: "icc")
+      icc.withUnsafeBytes { hasher.update(bufferPointer: $0) }
+    }
+    if let table = space.colorTable {
+      update(&hasher, tag: "palette")
+      [table.count].withUnsafeBytes { hasher.update(bufferPointer: $0) }
+      table.withUnsafeBytes { hasher.update(bufferPointer: $0) }
+    }
+    if let base = space.baseColorSpace {
+      hashColorSpace(base, into: &hasher, depth: depth + 1)
+    }
+  }
+
+  /// A length-prefixed tag, so fields of different lengths never run together.
+  private static func update(_ hasher: inout SHA256, tag: String) {
+    let bytes = Array(tag.utf8)
+    [bytes.count].withUnsafeBytes { hasher.update(bufferPointer: $0) }
+    bytes.withUnsafeBytes { hasher.update(bufferPointer: $0) }
   }
 }
 

@@ -17,8 +17,11 @@ existing test's request bodies are the same, byte for byte.
   for small non-photo images (`format`, `pngMaxLongEdge`), and an optional
   `detail` (`.low`, `.high`, `.auto`) on every `input_image` part. Orientation
   is baked into the pixels once, and each image is encoded once per setting:
-  the result is cached by a digest of its pixels, so the history replayed on
-  every step of a turn is not encoded again.
+  the result is cached by a digest of its pixels and of how they are read
+  (the colour space with its profile or palette, the decode array, the
+  rendering intent) and of the output format chosen, so two images with the
+  same bytes in another colour space or palette never share an entry, and
+  the history replayed on every step of a turn is not encoded again.
 - `OpenAIImageEncoding.maxRequestBytes` (default `nil`, no bound): every
   request of a turn, each tool round included, is measured as it is about to
   be sent; while its JSON body is over the bound the oldest image still in it
