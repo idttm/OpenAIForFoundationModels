@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 — Unreleased
+## 0.4.0 — 2026-12-07
 
 The Responses client under the bridge becomes a public API, for requests that
 are not a `LanguageModelSession` turn: host-run function tools, a short
