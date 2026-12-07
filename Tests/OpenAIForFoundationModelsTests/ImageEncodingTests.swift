@@ -24,7 +24,8 @@ struct ImageEncodingTests {
 
   @Test("A tighter long edge is honoured, JPEG forced by pngMaxLongEdge 0")
   func customLongEdge() throws {
-    let encoding = isolated(OpenAIImageEncoding(maxLongEdge: 512, jpegQuality: 0.6, pngMaxLongEdge: 0))
+    let encoding = isolated(
+      OpenAIImageEncoding(maxLongEdge: 512, jpegQuality: 0.6, pngMaxLongEdge: 0))
     let url = try OpenAIImageEncoder.dataURL(
       for: makeImage(width: 1200, height: 1600),
       orientation: .up,
@@ -101,8 +102,10 @@ struct ImageEncodingTests {
     #expect(cache.hitCount == 0)
 
     // The same RGB bytes in sRGB and in Display P3.
-    let srgb = makeImage(width: 64, height: 64, space: try #require(CGColorSpace(name: CGColorSpace.sRGB)))
-    let p3 = makeImage(width: 64, height: 64, space: try #require(CGColorSpace(name: CGColorSpace.displayP3)))
+    let srgb = makeImage(
+      width: 64, height: 64, space: try #require(CGColorSpace(name: CGColorSpace.sRGB)))
+    let p3 = makeImage(
+      width: 64, height: 64, space: try #require(CGColorSpace(name: CGColorSpace.displayP3)))
     #expect(digest(srgb, encoding) != digest(p3, encoding))
     _ = try OpenAIImageEncoder.dataURL(for: srgb, orientation: .up, encoding: encoding)
     _ = try OpenAIImageEncoder.dataURL(for: p3, orientation: .up, encoding: encoding)
@@ -168,7 +171,11 @@ struct ImageEncodingTests {
   func boundLeavesImageOutWithItsLabel() throws {
     let limit = 4_000
     let built = try build(
-      [prompt("What is this?", images: [(makeNoise(width: 200, height: 200), "[photo 1: a red square]")])],
+      [
+        prompt(
+          "What is this?", images: [(makeNoise(width: 200, height: 200), "[photo 1: a red square]")]
+        )
+      ],
       encoding: OpenAIImageEncoding(maxLongEdge: nil, format: .png, maxRequestBytes: limit)
     )
     #expect(imageCount(built.request) == 0)
@@ -180,7 +187,8 @@ struct ImageEncodingTests {
   func boundUsesTheDefaultText() throws {
     let built = try build(
       [prompt("What is this?", images: [(makeNoise(width: 200, height: 200), nil)])],
-      encoding: OpenAIImageEncoding(maxLongEdge: nil, format: .png, maxRequestBytes: 4_000, omittedImageText: "[no image]")
+      encoding: OpenAIImageEncoding(
+        maxLongEdge: nil, format: .png, maxRequestBytes: 4_000, omittedImageText: "[no image]")
     )
     #expect(imageCount(built.request) == 0)
     #expect(texts(built.request).contains("[no image]"))
@@ -188,11 +196,16 @@ struct ImageEncodingTests {
 
   @Test("Within maxRequestBytes, or with no bound, the image is sent")
   func boundKeepsAFittingImage() throws {
-    let entries = [prompt("What is this?", images: [(makeNoise(width: 200, height: 200), "[photo 1]")])]
-    let wide = try build(entries, encoding: OpenAIImageEncoding(maxLongEdge: nil, format: .png, maxRequestBytes: 10_000_000))
+    let entries = [
+      prompt("What is this?", images: [(makeNoise(width: 200, height: 200), "[photo 1]")])
+    ]
+    let wide = try build(
+      entries,
+      encoding: OpenAIImageEncoding(maxLongEdge: nil, format: .png, maxRequestBytes: 10_000_000))
     #expect(imageCount(wide.request) == 1)
     #expect(!texts(wide.request).contains("[photo 1]"))
-    let unbounded = try build(entries, encoding: OpenAIImageEncoding(maxLongEdge: nil, format: .png))
+    let unbounded = try build(
+      entries, encoding: OpenAIImageEncoding(maxLongEdge: nil, format: .png))
     #expect(imageCount(unbounded.request) == 1)
   }
 
@@ -214,7 +227,11 @@ struct ImageEncodingTests {
   @Test("Text alone over the bound: every image is left out and the request is still built")
   func boundTextAloneOver() throws {
     let built = try build(
-      [prompt(String(repeating: "a", count: 6_000), images: [(makeImage(width: 2, height: 2), "[photo 1]")])],
+      [
+        prompt(
+          String(repeating: "a", count: 6_000),
+          images: [(makeImage(width: 2, height: 2), "[photo 1]")])
+      ],
       encoding: OpenAIImageEncoding(maxLongEdge: nil, format: .png, maxRequestBytes: 4_000)
     )
     #expect(imageCount(built.request) == 0)
@@ -251,12 +268,17 @@ struct ImageEncodingTests {
 
   private func prompt(_ text: String, images: [(CGImage, String?)]) -> Transcript.Entry {
     let parts: [Transcript.Segment] = images.map { image, label in
-      .attachment(Transcript.AttachmentSegment(content: .image(Transcript.ImageAttachment(image)), label: label))
+      .attachment(
+        Transcript.AttachmentSegment(
+          content: .image(Transcript.ImageAttachment(image)), label: label))
     }
-    return .prompt(Transcript.Prompt(segments: [Fixture.text(text)] + parts, options: GenerationOptions()))
+    return .prompt(
+      Transcript.Prompt(segments: [Fixture.text(text)] + parts, options: GenerationOptions()))
   }
 
-  private func build(_ entries: [Transcript.Entry], encoding: OpenAIImageEncoding) throws -> RequestBuilder.Built {
+  private func build(_ entries: [Transcript.Entry], encoding: OpenAIImageEncoding) throws
+    -> RequestBuilder.Built
+  {
     try RequestBuilder.build(
       from: Fixture.request(entries),
       model: OpenAIModel(id: "gpt-4o-mini"),
@@ -297,8 +319,9 @@ struct ImageEncodingTests {
   private func makeIndexed(palette: [UInt8]) -> CGImage {
     let size = 8
     let bytes = (0..<(size * size)).map { UInt8($0 % 2) }
-    let space = CGColorSpace(indexedBaseSpace: CGColorSpaceCreateDeviceRGB(), last: palette.count / 3 - 1,
-                             colorTable: palette)!
+    let space = CGColorSpace(
+      indexedBaseSpace: CGColorSpaceCreateDeviceRGB(), last: palette.count / 3 - 1,
+      colorTable: palette)!
     let provider = CGDataProvider(data: Data(bytes) as CFData)!
     return CGImage(
       width: size,
@@ -316,7 +339,9 @@ struct ImageEncodingTests {
   }
 
   /// An opaque bitmap with a gradient, so JPEG and PNG have real content.
-  private func makeImage(width: Int, height: Int, space: CGColorSpace = CGColorSpaceCreateDeviceRGB()) -> CGImage {
+  private func makeImage(
+    width: Int, height: Int, space: CGColorSpace = CGColorSpaceCreateDeviceRGB()
+  ) -> CGImage {
     var bytes = [UInt8](repeating: 255, count: width * height * 4)
     for y in 0..<height {
       for x in 0..<width {

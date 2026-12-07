@@ -85,7 +85,8 @@ public struct OpenAIImageEncoding: Hashable, Sendable {
   }
 
   /// ``omittedImageText`` by default.
-  public static let defaultOmittedImageText = "[An image was attached here; it was left out of this request to keep it small.]"
+  public static let defaultOmittedImageText =
+    "[An image was attached here; it was left out of this request to keep it small.]"
 
   /// Long edge 1568 px, JPEG at 0.8 for photos and large images, PNG up to
   /// 768 px, no `detail`.
@@ -117,17 +118,22 @@ enum OpenAIImageEncoder {
     orientation: CGImagePropertyOrientation,
     encoding: OpenAIImageEncoding
   ) throws -> String {
-    let oriented = try RequestBuilder.imageWithOrientationApplied(to: image, orientation: orientation)
-    let size = targetSize(width: oriented.width, height: oriented.height, maxLongEdge: encoding.maxLongEdge)
+    let oriented = try RequestBuilder.imageWithOrientationApplied(
+      to: image, orientation: orientation)
+    let size = targetSize(
+      width: oriented.width, height: oriented.height, maxLongEdge: encoding.maxLongEdge)
     let resized = size.width != oriented.width || size.height != oriented.height
 
     if sendsPNG(image, width: oriented.width, height: oriented.height, encoding: encoding) {
       let output = resized ? try draw(oriented, size: size, opaque: false) : oriented
-      return "data:image/png;base64,\(try data(of: output, type: .png, quality: nil).base64EncodedString())"
+      return
+        "data:image/png;base64,\(try data(of: output, type: .png, quality: nil).base64EncodedString())"
     }
-    let output = resized || hasAlpha(oriented) ? try draw(oriented, size: size, opaque: true) : oriented
+    let output =
+      resized || hasAlpha(oriented) ? try draw(oriented, size: size, opaque: true) : oriented
     let quality = min(max(encoding.jpegQuality, 0), 1)
-    return "data:image/jpeg;base64,\(try data(of: output, type: .jpeg, quality: quality).base64EncodedString())"
+    return
+      "data:image/jpeg;base64,\(try data(of: output, type: .jpeg, quality: quality).base64EncodedString())"
   }
 
   /// Fits `width × height` inside `maxLongEdge`, keeping the aspect ratio;
@@ -144,7 +150,9 @@ enum OpenAIImageEncoder {
 
   /// Whether `image` goes out as PNG (else JPEG) at its size `width × height` after orientation. Only the long
   /// edge counts, so the size before or after a quarter turn gives the same answer.
-  static func sendsPNG(_ image: CGImage, width: Int, height: Int, encoding: OpenAIImageEncoding) -> Bool {
+  static func sendsPNG(_ image: CGImage, width: Int, height: Int, encoding: OpenAIImageEncoding)
+    -> Bool
+  {
     switch encoding.format {
     case .png:
       return true
@@ -171,7 +179,9 @@ enum OpenAIImageEncoder {
 
   /// Redraws `image` at `size` with high-quality interpolation; an opaque
   /// canvas is filled white first (for JPEG).
-  private static func draw(_ image: CGImage, size: (width: Int, height: Int), opaque: Bool) throws -> CGImage {
+  private static func draw(_ image: CGImage, size: (width: Int, height: Int), opaque: Bool) throws
+    -> CGImage
+  {
     let alpha: CGImageAlphaInfo = opaque ? .noneSkipLast : .premultipliedLast
     guard
       let context = CGContext(
@@ -201,12 +211,15 @@ enum OpenAIImageEncoder {
 
   private static func data(of image: CGImage, type: UTType, quality: Double?) throws -> Data {
     let data = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
+    guard
+      let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)
+    else {
       throw OpenAIError.upstream(message: "Could not encode the image.")
     }
     var properties: [CFString: Any] = [:]
     if let quality { properties[kCGImageDestinationLossyCompressionQuality] = quality }
-    CGImageDestinationAddImage(destination, image, properties.isEmpty ? nil : properties as CFDictionary)
+    CGImageDestinationAddImage(
+      destination, image, properties.isEmpty ? nil : properties as CFDictionary)
     guard CGImageDestinationFinalize(destination) else {
       throw OpenAIError.upstream(message: "Could not finalize the image encoding.")
     }
@@ -249,13 +262,16 @@ enum OpenAIImageEncoder {
 
   /// The colour space's identity: its model and components, its name, its ICC profile, and for an indexed space
   /// its palette and the space the palette is in.
-  private static func hashColorSpace(_ space: CGColorSpace?, into hasher: inout SHA256, depth: Int) {
+  private static func hashColorSpace(_ space: CGColorSpace?, into hasher: inout SHA256, depth: Int)
+  {
     guard let space, depth < 4 else {
       update(&hasher, tag: "space:none")
       return
     }
     update(&hasher, tag: "space")
-    [Int(space.model.rawValue), space.numberOfComponents].withUnsafeBytes { hasher.update(bufferPointer: $0) }
+    [Int(space.model.rawValue), space.numberOfComponents].withUnsafeBytes {
+      hasher.update(bufferPointer: $0)
+    }
     update(&hasher, tag: (space.name as String?) ?? "")
     if let icc = space.copyICCData() as Data? {
       update(&hasher, tag: "icc")
@@ -301,7 +317,9 @@ extension RequestBuilder {
     for entry in transcript {
       guard case .prompt(let prompt) = entry else { continue }
       for segment in prompt.segments {
-        guard case .attachment(let attachment) = segment, case .image = attachment.content else { continue }
+        guard case .attachment(let attachment) = segment, case .image = attachment.content else {
+          continue
+        }
         labels.append(attachment.label)
       }
     }
@@ -319,7 +337,8 @@ extension RequestBuilder {
     var bounded = request
     var omitted = 0
     while try bodyBytes(bounded) > limit, let position = firstImage(in: bounded.input) {
-      let label = labels.indices.contains(omitted)
+      let label =
+        labels.indices.contains(omitted)
         ? labels[omitted]?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
       let text = label.flatMap { $0.isEmpty ? nil : $0 } ?? omittedText
       guard case .message(let role, .parts(var parts)) = bounded.input[position.item] else { break }
@@ -405,6 +424,8 @@ final class OpenAIImageEncodingCache: Hashable, Sendable {
   /// Requests served from the cache so far.
   var hitCount: Int { state.withLock { $0.hits } }
 
-  static func == (lhs: OpenAIImageEncodingCache, rhs: OpenAIImageEncodingCache) -> Bool { lhs === rhs }
+  static func == (lhs: OpenAIImageEncodingCache, rhs: OpenAIImageEncodingCache) -> Bool {
+    lhs === rhs
+  }
   func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }
